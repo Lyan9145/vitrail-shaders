@@ -337,9 +337,11 @@ public final class ConfigEntry implements ConfigEntryPoint {
 				.setTooltip(_ -> Component.translatable(ScreenText.FRAME_GENERATION_TOOLTIP))
 				.setDefaultValue(DlssSettings.DEFAULT_FRAME_GENERATION)
 				.setBinding(DlssSettings::setFrameGeneration, DlssSettings::frameGeneration)
-				.setElementNameProvider(chosen -> chosen == DlssSettings.FrameGeneration.OFF
-						? Component.translatable(ScreenText.FRAME_GENERATION_OFF)
-						: Component.literal((chosen.generated() + 1) + "x"))
+				.setElementNameProvider(chosen -> switch (chosen) {
+					case OFF -> Component.translatable(ScreenText.FRAME_GENERATION_OFF);
+					case AUTO -> Component.translatable(ScreenText.FRAME_GENERATION_AUTO);
+					default -> Component.literal((chosen.generated() + 1) + "x");
+				})
 				.setEnabledProvider(state -> state.readEnumOption(UPSCALER, DlssSettings.Upscaler.class)
 						== DlssSettings.Upscaler.DLSS, UPSCALER)
 				.setStorageHandler(() -> {})

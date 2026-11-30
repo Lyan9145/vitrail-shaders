@@ -31,6 +31,8 @@ import java.util.Properties;
  * <li>{@code preload}, an optional library loaded into the process before Streamline is, which is
  * how a frame generation unlocker that hooks Streamline's own start is put in place without being
  * renamed into the JDK's folder.</li>
+ * <li>{@code reflex}, {@code boost} or {@code on}, the Reflex mode frame generation runs under, Boost
+ * when it is not said.</li>
  * <li>{@code jitter.sign.x} and {@code jitter.sign.y}, plus or minus one, for the convention the
  * sub-pixel offset is reported to DLSS in. Both default to plus: the offset reported is the
  * distance the image moved, in render pixels, along the stored image's own axes.</li>
@@ -47,6 +49,7 @@ public final class DlssSettings {
 	private static final String PRELOAD = "preload";
 	private static final String JITTER_SIGN_X = "jitter.sign.x";
 	private static final String JITTER_SIGN_Y = "jitter.sign.y";
+	private static final String REFLEX = "reflex";
 
 	/** Which pass brings a world drawn small back to the window's size. */
 	public enum Upscaler {
@@ -77,9 +80,13 @@ public final class DlssSettings {
 		}
 	}
 
-	/** How many frames are presented for each one rendered, or none generated at all. */
+	/**
+	 * How many frames are presented for each one rendered, none generated at all, or as many as it
+	 * takes to fill the display and no more.
+	 */
 	public enum FrameGeneration {
 		OFF(0),
+		AUTO(-1),
 		X2(1),
 		X3(2),
 		X4(3);
@@ -90,9 +97,33 @@ public final class DlssSettings {
 			this.generated = generated;
 		}
 
-		/** What {@code sl::DLSSGOptions::numFramesToGenerate} is set to, nought when off. */
+		/**
+		 * What {@code sl::DLSSGOptions::numFramesToGenerate} is set to, nought when off and minus one
+		 * for {@link #AUTO}, whose count is decided while it runs.
+		 */
 		public int generated() {
 			return this.generated;
+		}
+	}
+
+	/**
+	 * The Reflex mode frame generation runs under. Boost keeps the GPU's clocks up while Reflex keeps
+	 * its queue short, which matters on a laptop, whose clocks otherwise fall as soon as the queue
+	 * empties.
+	 */
+	public enum Reflex {
+		ON(1),
+		BOOST(2);
+
+		private final int mode;
+
+		Reflex(int mode) {
+			this.mode = mode;
+		}
+
+		/** {@code sl::ReflexMode}. */
+		int mode() {
+			return this.mode;
 		}
 	}
 
@@ -107,6 +138,7 @@ public final class DlssSettings {
 	private static volatile String preload;
 	private static volatile float jitterSignX = 1.0F;
 	private static volatile float jitterSignY = 1.0F;
+	private static volatile Reflex reflex = Reflex.BOOST;
 	private static volatile boolean read;
 
 	private DlssSettings() {
@@ -145,6 +177,11 @@ public final class DlssSettings {
 	static float jitterSignY() {
 		ensureRead();
 		return jitterSignY;
+	}
+
+	static Reflex reflex() {
+		ensureRead();
+		return reflex;
 	}
 
 	public static void setUpscaler(Upscaler asked) {
@@ -197,6 +234,7 @@ public final class DlssSettings {
 		preload = blankToNull(properties.getProperty(PRELOAD));
 		jitterSignX = sign(properties.getProperty(JITTER_SIGN_X));
 		jitterSignY = sign(properties.getProperty(JITTER_SIGN_Y));
+		reflex = parse(Reflex.class, properties.getProperty(REFLEX), Reflex.BOOST);
 		read = true;
 	}
 
@@ -224,6 +262,10 @@ public final class DlssSettings {
 
 		if (jitterSignY < 0.0F) {
 			properties.setProperty(JITTER_SIGN_Y, "-1");
+		}
+
+		if (reflex != Reflex.BOOST) {
+			properties.setProperty(REFLEX, reflex.name().toLowerCase(Locale.ROOT));
 		}
 
 		try {

@@ -6,6 +6,11 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.Locale;
 
+import net.minecraft.client.Minecraft;
+import org.lwjgl.glfw.GLFW;
+import org.lwjgl.glfw.GLFWVidMode;
+
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
@@ -31,7 +36,6 @@ public final class DlssFrameGeneration {
 
 	private static final int MODE_OFF = 0;
 	private static final int MODE_ON = 1;
-	private static final int REFLEX_LOW_LATENCY = 1;
 
 	/** Frames without tagged inputs before generation is switched off, so one odd frame does not flap it. */
 	private static final int UNTAGGED_GRACE = 3;
@@ -47,6 +51,24 @@ public final class DlssFrameGeneration {
 			Streamline.structure(ARENA, 88, Streamline.DLSSG_STATE, 4);
 	private static final MemorySegment REFLEX =
 			Streamline.structure(ARENA, 48, Streamline.REFLEX_OPTIONS, 1);
+
+	/**
+	 * Reflex's state, version 2: its 64 per frame reports from offset 40, 152 bytes apart, and their
+	 * second halves from offset 9776, 48 bytes apart. Read off the SDK headers like every layout here.
+	 */
+	private static final MemorySegment REFLEX_STATE =
+			Streamline.structure(ARENA, 12848, Streamline.REFLEX_STATE, 2);
+	private static final int REPORTS = 64;
+	private static final long REPORT = 40;
+	private static final long REPORT_BYTES = 152;
+	private static final long REPORT2 = 9776;
+	private static final long REPORT2_BYTES = 48;
+
+	/** Rendered frames between two looks at the count {@link DlssSettings.FrameGeneration#AUTO} runs. */
+	private static final int AUTO_EVERY = 120;
+
+	/** How much of the display's rate Auto has to reach before it stops adding frames. */
+	private static final double AUTO_FILL = 0.95;
 
 	private static boolean on;
 	private static int generated;
@@ -70,6 +92,12 @@ public final class DlssFrameGeneration {
 	private static final int COUNT_EVERY = 600;
 	private static int rendered;
 	private static long countedSince;
+
+	/** Auto's measure of the rendered rate, its last wish, and the frame of its next look. */
+	private static long autoSince;
+	private static int autoFrames;
+	private static int autoWish;
+	private static int autoCount = 1;
 	private static String lastState = "not started";
 
 	private DlssFrameGeneration() {
@@ -125,7 +153,9 @@ public final class DlssFrameGeneration {
 			maxGenerated = Math.max(maxGenerated, 0);
 		}
 
-		int asked = Math.max(1, DlssSettings.frameGeneration().generated());
+		int asked = DlssSettings.frameGeneration() == DlssSettings.FrameGeneration.AUTO
+				? autoCount(want)
+				: Math.max(1, DlssSettings.frameGeneration().generated());
 		int count = maxGenerated > 0 ? Math.min(asked, maxGenerated) : asked;
 		if (want == on && (!want || count == generated)) {
 			pendingWant = null;
@@ -199,9 +229,11 @@ public final class DlssFrameGeneration {
 		try {
 			if (want && !reflexSet) {
 				reflexSet = true;
-				REFLEX.set(JAVA_INT, 32, REFLEX_LOW_LATENCY);
+				DlssSettings.Reflex mode = DlssSettings.reflex();
+				REFLEX.set(JAVA_INT, 32, mode.mode());
 				int reflex = Streamline.reflexSetOptions(REFLEX);
-				Vitrail.logger().info("Reflex set to low latency for frame generation, sl::Result {}",
+				Vitrail.logger().info("Reflex set to {} for frame generation, sl::Result {}",
+						mode == DlssSettings.Reflex.BOOST ? "low latency with boost" : "low latency",
 						reflex);
 			}
 
@@ -274,14 +306,122 @@ public final class DlssFrameGeneration {
 				double renderedRate = (rendered - 1) / seconds;
 				Vitrail.logger().info(String.format(Locale.ROOT, "DLSS Frame Generation: %d frames "
 						+ "presented for each rendered one, %.0f rendered and about %.0f presented a "
-						+ "second, status %s", perFrame, renderedRate, renderedRate * Math.max(1, perFrame),
-						describeStatus(STATE.get(JAVA_INT, 40))));
+						+ "second, status %s%s", perFrame, renderedRate, renderedRate * Math.max(1, perFrame),
+						describeStatus(STATE.get(JAVA_INT, 40)), latency()));
 			}
 		} catch (Throwable e) {
 			Vitrail.logger().warn("Could not read the frame generation state", e);
 		}
 
 		rendered = 0;
+	}
+
+	/**
+	 * The count {@link DlssSettings.FrameGeneration#AUTO} runs: the fewest generated frames that
+	 * bring the presented rate up to the display's, which is what Dynamic Multi Frame Generation does
+	 * on Direct3D 12 and is not offered on Vulkan. Frames past the display's rate are never seen and
+	 * are not free: on a card where generation runs on the shader cores they are paid for in rendered
+	 * frames, and the rendered rate is the one the hand on the mouse feels.
+	 * <p>
+	 * Looked at every couple of seconds' worth of frames, and moved only when two looks in a row
+	 * agree, because the rendered rate it measures moves with the count it chooses.
+	 */
+	private static int autoCount(boolean want) {
+		long now = System.nanoTime();
+		if (!want) {
+			autoFrames = 0;
+			return autoCount;
+		}
+
+		if (autoFrames++ == 0) {
+			autoSince = now;
+			return autoCount;
+		}
+
+		if (autoFrames < AUTO_EVERY) {
+			return autoCount;
+		}
+
+		double renderedRate = (autoFrames - 1) / Math.max(1.0e-3, (now - autoSince) / 1.0e9);
+		autoFrames = 0;
+		int refresh = displayRefresh();
+		int ceiling = maxGenerated > 0 ? maxGenerated : 3;
+		int wish = Math.clamp((int) Math.ceil(AUTO_FILL * refresh / renderedRate) - 1, 1, ceiling);
+		if (wish != autoCount && wish == autoWish) {
+			Vitrail.logger().info(String.format(Locale.ROOT, "Frame generation Auto: %.0f rendered "
+					+ "a second for a %d Hz display, generating %d instead of %d", renderedRate,
+					refresh, wish, autoCount));
+			autoCount = wish;
+		}
+
+		autoWish = wish;
+
+		return autoCount;
+	}
+
+	/** The refresh rate of the monitor the game is on, or of the primary one in a window. */
+	private static int displayRefresh() {
+		try {
+			long window = Minecraft.getInstance().getWindow().handle();
+			long monitor = GLFW.glfwGetWindowMonitor(window);
+			if (monitor == 0L) {
+				monitor = GLFW.glfwGetPrimaryMonitor();
+			}
+
+			GLFWVidMode mode = monitor == 0L ? null : GLFW.glfwGetVideoMode(monitor);
+			if (mode != null && mode.refreshRate() > 0) {
+				return mode.refreshRate();
+			}
+		} catch (RuntimeException e) {
+			// Answered below.
+		}
+
+		return 60;
+	}
+
+	/**
+	 * Reflex's own measure of the last frames it reported, as one clause for the counting line: from
+	 * the start of the simulation to the end of the GPU's work and to the end of the present, and
+	 * the copy to the display's adapter where the display hangs off another GPU, which is what a
+	 * laptop in hybrid mode pays on every presented frame.
+	 */
+	private static String latency() {
+		try {
+			if (Streamline.reflexGetState(REFLEX_STATE) != Streamline.OK
+					|| REFLEX_STATE.get(JAVA_BYTE, 33) == 0) {
+				return ", no Reflex report";
+			}
+
+			double toGpu = 0.0;
+			double toPresent = 0.0;
+			double copy = 0.0;
+			int counted = 0;
+			for (int i = 0; i < REPORTS; i++) {
+				long base = REPORT + i * REPORT_BYTES;
+				long simStart = REFLEX_STATE.get(JAVA_LONG, base + 48);
+				long presentEnd = REFLEX_STATE.get(JAVA_LONG, base + 88);
+				long gpuEnd = REFLEX_STATE.get(JAVA_LONG, base + 136);
+				if (simStart <= 0L || presentEnd <= simStart || gpuEnd <= simStart) {
+					continue;
+				}
+
+				toGpu += gpuEnd - simStart;
+				toPresent += presentEnd - simStart;
+				copy += Integer.toUnsignedLong(
+						REFLEX_STATE.get(JAVA_INT, REPORT2 + i * REPORT2_BYTES + 40));
+				counted++;
+			}
+
+			if (counted == 0) {
+				return ", Reflex reported no whole frame";
+			}
+
+			return String.format(Locale.ROOT, ", Reflex over %d frames: %.1f ms simulation to GPU "
+					+ "done, %.1f ms to present, %.2f ms copying to the display's adapter", counted,
+					toGpu / counted / 1000.0, toPresent / counted / 1000.0, copy / counted / 1000.0);
+		} catch (Throwable e) {
+			return ", Reflex unreadable";
+		}
 	}
 
 	/** One line about what Streamline last said, for the log and the debug screen. */

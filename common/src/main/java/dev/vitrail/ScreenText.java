@@ -89,6 +89,7 @@ public final class ScreenText {
 	public static final String FRAME_GENERATION = "options.vitrail.frame_generation";
 	public static final String FRAME_GENERATION_TOOLTIP = "options.vitrail.frame_generation_tooltip";
 	public static final String FRAME_GENERATION_OFF = "options.vitrail.frame_generation.off";
+	public static final String FRAME_GENERATION_AUTO = "options.vitrail.frame_generation.auto";
 
 	/**
 	 * How large the compiled-shader disk store may grow. No counterpart in Iris, so both strings

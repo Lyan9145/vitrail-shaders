@@ -43,7 +43,7 @@ The three settings are also on Vitrail's page under Video Settings, beside the r
 | --- | --- |
 | **Upscaler** | FSR 1.0 or NVIDIA DLSS. Switching back to FSR takes effect at the next frame. Choosing DLSS in a session that started without Streamline takes effect at the next launch. |
 | **DLSS Preset** | The DLSS model. Default leaves the choice to the driver for each mode. K is the transformer model for quality. L and M are sharper and steadier at low render scales. J is close to K. |
-| **Frame Generation** | Off, 2x, 3x or 4x: how many frames are presented for each rendered one. Needs DLSS as the upscaler. |
+| **Frame Generation** | Off, Auto, 2x, 3x or 4x: how many frames are presented for each rendered one. Auto picks the fewest that fill the display. Needs DLSS as the upscaler. |
 
 **The render scale picks the DLSS mode.** At 100% DLSS runs as DLAA, its anti-aliasing at full
 size, which FSR has no equivalent of. Below that, the nearest of DLSS's own ratios is used:
@@ -59,6 +59,33 @@ anti-aliasing in their settings.
 only. The game's FPS counter counts rendered frames, not presented ones. While frame generation
 runs, the log prints a `DLSS Frame Generation:` line every few seconds with the frames presented
 for each rendered one and the two rates, which is the number that shows it working.
+
+## Latency
+
+Frame generation always costs latency: a generated frame never sees your input, and the newest
+rendered frame is held back so the frames in between can be made from it. What you feel is the
+**rendered** frame rate, so the rule is to generate only as many frames as the display can show.
+
+- **Use Auto.** It measures the rendered rate every couple of seconds and generates the fewest
+  frames that bring the presented rate up to the display's refresh rate: 2x at 100 rendered frames
+  a second on a 165 Hz screen, more only when the rendered rate is low. A fixed 4x at 60 rendered
+  frames a second presents 240 on that screen, and the 75 frames a second it cannot show are paid
+  for in rendered frames on a card where generation runs on the shader cores, as it does on RTX 20
+  and 30 cards through MFG Unlocker. This emulates NVIDIA's Dynamic Multi Frame Generation, which is
+  Direct3D 12 only.
+- **Reflex runs in Boost mode** while frame generation is on, which keeps the GPU's clocks up while
+  Reflex keeps its queue short. `reflex=on` in `dlss.properties` uses plain low-latency mode.
+- **On a laptop, use the dedicated GPU mode.** In hybrid (Optimus) mode the display hangs off the
+  integrated GPU, and every presented frame, generated ones included, is copied across to it. ASUS
+  calls the direct mode Ultimate, in Armoury Crate; other makers have their own name for the MUX
+  switch.
+- **Keep the game's own frame limiter above the rendered rate.** It sleeps after the present
+  rather than before the frame, which Reflex cannot see.
+
+While frame generation runs, the log line it prints every few seconds ends with Reflex's own
+measurement of the last frames: the time from the start of the simulation to the end of the GPU's
+work, to the end of the present, and the copy to the display's adapter where there is one. Compare
+those numbers between settings rather than going by feel.
 
 ## Older cards
 

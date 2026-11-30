@@ -100,6 +100,7 @@ public final class Streamline {
 	static final Guid DLSSG_OPTIONS = new Guid(0xfac5f1cb, 0x2dfd, 0x4f36, 0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5);
 	static final Guid DLSSG_STATE = new Guid(0xcc8ac8e1, 0xa179, 0x44f5, 0x97, 0xfa, 0xe7, 0x41, 0x12, 0xf9, 0xbc, 0x61);
 	static final Guid REFLEX_OPTIONS = new Guid(0xf03af81a, 0x6d0b, 0x4902, 0xa6, 0x51, 0xc4, 0x96, 0x5e, 0x21, 0x54, 0x34);
+	static final Guid REFLEX_STATE = new Guid(0xf0bb5985, 0xdaf9, 0x4728, 0xb2, 0xfd, 0xae, 0x80, 0xa2, 0xbd, 0x79, 0x89);
 
 	/** A structure type: the three leading fields and the eight trailing bytes of a GUID. */
 	record Guid(int data1, int data2, int data3, int b0, int b1, int b2, int b3, int b4, int b5,
@@ -160,6 +161,7 @@ public final class Streamline {
 	private static MethodHandle dlssgGetState;
 	private static MethodHandle reflexSetOptions;
 	private static MethodHandle reflexSleep;
+	private static MethodHandle reflexGetState;
 	private static MethodHandle pclSetMarker;
 
 	/** The one frame token of the frame being built, minted at its head, or nought. */
@@ -686,6 +688,15 @@ public final class Streamline {
 		}
 
 		return (int) reflexSetOptions.invokeExact(options);
+	}
+
+	static int reflexGetState(MemorySegment state) throws Throwable {
+		if (reflexGetState == null) {
+			reflexGetState = feature(FEATURE_REFLEX, "slReflexGetState",
+					FunctionDescriptor.of(JAVA_INT, ADDRESS));
+		}
+
+		return (int) reflexGetState.invokeExact(state);
 	}
 
 	private static void reflexSleep(long token) {
