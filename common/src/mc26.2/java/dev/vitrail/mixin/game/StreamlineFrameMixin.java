@@ -1,5 +1,6 @@
 package dev.vitrail.mixin.game;
 
+import dev.vitrail.render.RenderScale;
 import dev.vitrail.render.dlss.DlssFrameGeneration;
 import dev.vitrail.render.dlss.Streamline;
 
@@ -33,6 +34,19 @@ public abstract class StreamlineFrameMixin {
 	@Inject(method = "stop", at = @At("HEAD"))
 	private void vitrail$closing(CallbackInfo callback) {
 		DlssFrameGeneration.closing();
+	}
+
+	/**
+	 * Just before the frame is blitted to the swapchain, which is the first moment the interface is
+	 * finished and the last one frame generation's tags for it can still be set.
+	 */
+	@Inject(method = "renderFrame", at = @At(value = "INVOKE",
+			target = "Lcom/mojang/blaze3d/systems/GpuSurface;blitFromTexture("
+					+ "Lcom/mojang/blaze3d/systems/CommandEncoder;"
+					+ "Lcom/mojang/blaze3d/textures/GpuTextureView;)V"))
+	private void vitrail$beforePresent(boolean advanceGameTime, CallbackInfo callback) {
+		Minecraft minecraft = (Minecraft) (Object) this;
+		RenderScale.beforePresent(minecraft.gameRenderer.mainRenderTarget());
 	}
 
 	@Inject(method = "renderFrame", at = @At("HEAD"))

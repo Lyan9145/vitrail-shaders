@@ -105,6 +105,13 @@ component negated) and the picture before the interface, on Streamline viewport 
 constants are expressed in that orientation too. The upscaler keeps the images as drawn, on
 viewport 1, so the two never compete for one set of tags.
 
+**The hand and the interface are not interpolated.** At the very end of each frame, just before
+the game presents it, frame generation is handed an interface alpha: every pixel the interface drew
+over the picture, plus the hand with a pixel of margin. Generated frames take those pixels from the
+rendered frame instead of interpolating them, so the hand does not smear into the world rushing past
+it. The interface has to be in the same mask, because once an alpha is tagged frame generation stops
+finding the interface on its own.
+
 **When frame generation switches.** It is switched on at the first frame whose inputs were tagged,
 and off after a few frames without them (the title screen, a loading screen), when the game starts
 closing, and around every swapchain rebuild. Each switch is sent between a present and the next

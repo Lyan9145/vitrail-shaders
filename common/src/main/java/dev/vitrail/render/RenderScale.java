@@ -743,6 +743,20 @@ public final class RenderScale {
 		return true;
 	}
 
+	/**
+	 * The end of the frame, just before the game blits its colour target to the swapchain: frame
+	 * generation is told which of the presented pixels are interface and hand. Nothing on any frame
+	 * whose inputs were not tagged.
+	 */
+	public static void beforePresent(RenderTarget main) {
+		if (main == null || !DlssFrameGeneration.running()) {
+			return;
+		}
+
+		GpuDevice device = RenderSystem.getDevice();
+		DLSS.tagInterface(device.createCommandEncoder(), device, quad(device), fullColorView(main));
+	}
+
 	/** Puts the game's own textures back into the target's fields, closing nothing. */
 	private static void restore(RenderTarget main) {
 		RenderTargetAccessor accessor = (RenderTargetAccessor) main;
