@@ -11,6 +11,17 @@ publishing a jar named after one thing and built from another.
 Everything is a pre-release while the version stays under `1.0.0`. Nothing here is a promise about
 what the next one holds.
 
+## Unreleased
+
+### Added
+
+- **NVIDIA DLSS can replace FSR**, on RTX cards, through NVIDIA's Streamline SDK, which you
+  download and point Vitrail at in `vitrail/dlss.properties`. Nothing of NVIDIA's is bundled. It
+  follows the Render Scale slider, runs as DLAA at 100%, and offers the transformer presets.
+  **DLSS Frame Generation** can be turned on beside it, at 2x to 4x, with Reflex. The settings are
+  under Video Settings, on Vitrail's page. Turn the pack's own TAA off while DLSS runs.
+  [DLSS](docs/dlss.md) has the setup, and how frame generation can run on RTX 20 and 30 cards.
+
 ## 0.13.0-beta
 
 ### Added

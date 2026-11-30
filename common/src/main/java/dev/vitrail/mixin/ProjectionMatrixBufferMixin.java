@@ -1,6 +1,7 @@
 package dev.vitrail.mixin;
 
 import dev.vitrail.render.CapturedProjection;
+import dev.vitrail.render.dlss.DlssJitter;
 
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
@@ -31,6 +32,13 @@ public class ProjectionMatrixBufferMixin {
 			at = @At("HEAD"))
 	private void vitrail$capture(Matrix4f projectionMatrix,
 			CallbackInfoReturnable<GpuBufferSlice> callback) {
+		// The level's matrix, and only it, takes DLSS's sub-pixel offset before it is uploaded and
+		// before it is captured, so everything drawn and everything published moves together. The
+		// matrix is renderLevel's own local copy, so moving it in place moves nothing else.
+		if (CapturedProjection.isLevel(projectionMatrix)) {
+			DlssJitter.apply(projectionMatrix);
+		}
+
 		CapturedProjection.capture(projectionMatrix);
 	}
 }

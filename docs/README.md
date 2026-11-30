@@ -18,6 +18,7 @@ The short version lives in the [README](../README.md) and the install steps in
 | Understand when each program runs during a frame | [The frame](frame.md) |
 | Understand the sky and the shadow map | [Sky and shadows](sky-and-shadows.md) |
 | Work out what to turn down when a pack runs slowly, and what turning it down misses | [The render scale](render-scale.md) |
+| Use NVIDIA DLSS and DLSS Frame Generation instead of FSR | [DLSS](dlss.md) |
 | Change a pack's own settings, and know where they are kept | [The settings screen](settings-screen.md) |
 | Work on the engine | [Developing](developing.md) |
 

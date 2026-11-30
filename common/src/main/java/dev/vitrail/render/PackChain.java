@@ -140,6 +140,24 @@ public final class PackChain {
 	}
 
 	/**
+	 * This frame's opaque depth as the pack reads it, forward over 0..1, or null while no chain
+	 * draws. Static for the reason {@link #motionVectors} is: DLSS stands outside the chain and
+	 * tags the very image the vectors were drawn from.
+	 */
+	static GpuTextureView opaqueDepth() {
+		PackChain chain = active;
+
+		return chain == null || chain.targets == null ? null : chain.targets.depth().opaque();
+	}
+
+	/** The values of the frame being drawn, whose matrices DLSS is handed, or null while no chain draws. */
+	static PackValues frameValues() {
+		PackChain chain = active;
+
+		return chain == null ? null : chain.values;
+	}
+
+	/**
 	 * Whether the frame has stopped drawing the pack, for a reason the load or the frame found and
 	 * {@link PackChoice#lastError} says. Lifted only by the next load.
 	 */
@@ -2315,7 +2333,8 @@ public final class PackChain {
 		// The gate is asked BEFORE anything is built for the call: an encoder made in the argument
 		// list is two allocations a frame for a player who never turns any of this on.
 		MotionVectors vectors = this.targets.motionVectors();
-		if (RenderScale.upscaling() && TemporalAccumulation.wanted()) {
+		if (RenderScale.upscaling()
+				&& (TemporalAccumulation.wanted() || RenderScale.dlssThisFrame())) {
 			vectors.draw(device.createCommandEncoder(), device, this.quad,
 					this.targets.depth().opaque(), ready.main().width, ready.main().height,
 					this.values.view(), this.values.world());

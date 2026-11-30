@@ -79,6 +79,16 @@ public final class ScreenText {
 
 	public static final String TEMPORAL_FOLD = "options.vitrail.temporal_fold";
 	public static final String TEMPORAL_FOLD_TOOLTIP = "options.vitrail.temporal_fold_tooltip";
+	public static final String UPSCALER = "options.vitrail.upscaler";
+	public static final String UPSCALER_TOOLTIP = "options.vitrail.upscaler_tooltip";
+	public static final String UPSCALER_FSR = "options.vitrail.upscaler.fsr";
+	public static final String UPSCALER_DLSS = "options.vitrail.upscaler.dlss";
+	public static final String DLSS_PRESET = "options.vitrail.dlss_preset";
+	public static final String DLSS_PRESET_TOOLTIP = "options.vitrail.dlss_preset_tooltip";
+	public static final String DLSS_PRESET_DEFAULT = "options.vitrail.dlss_preset.default";
+	public static final String FRAME_GENERATION = "options.vitrail.frame_generation";
+	public static final String FRAME_GENERATION_TOOLTIP = "options.vitrail.frame_generation_tooltip";
+	public static final String FRAME_GENERATION_OFF = "options.vitrail.frame_generation.off";
 
 	/**
 	 * How large the compiled-shader disk store may grow. No counterpart in Iris, so both strings

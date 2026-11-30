@@ -1,5 +1,6 @@
 package dev.vitrail.render;
 
+import dev.vitrail.render.dlss.DlssJitter;
 import dev.vitrail.uniform.ClipSpace;
 import dev.vitrail.uniform.WorldState;
 import dev.vitrail.Vitrail;
@@ -101,6 +102,12 @@ import java.util.Optional;
  * why the pass needs no separate answer to which handedness the game's Vulkan renderer uses: the
  * question does not reach it.
  * <p>
+ * <strong>A frame DLSS draws is jittered, and the vector is handed over without it.</strong> Both
+ * matrices of the pair carry their frame's sub-pixel offset, since that is what the level was really
+ * drawn with, so the difference between them carries the difference of the two offsets as well as the
+ * motion. {@code of_Unjitter} adds it back, in render pixels; it is nought on every frame nothing
+ * jitters, which leaves the vectors of the temporal fold exactly as they were.
+ * <p>
  * Half floats and not full ones: the guide asks for "16-bit or 32-bit floating point values" and
  * refuses integers, because sub-pixel movement is the point. Half precision holds a fraction of a
  * pixel exactly where the movement is small, which is every frame that is not a whip, and the
@@ -119,8 +126,11 @@ final class MotionVectors {
 
 	private static final String UNIFORM_BLOCK = "OfMotionVectors";
 
-	/** Two matrices and two pairs, which std140 lays out at 64, 64, 8 and 8. */
-	private static final int BLOCK_BYTES = 144;
+	/**
+	 * Two matrices and three pairs, which std140 lays out at 64, 64, 8, 8 and 8, rounded up to the
+	 * block's sixteen.
+	 */
+	private static final int BLOCK_BYTES = 160;
 
 	/** Two triangles, the quad every full screen pass of this engine draws. */
 	private static final int VERTICES = 6;
@@ -155,6 +165,7 @@ final class MotionVectors {
 				mat4 of_ToPreviousClip;
 				vec2 of_Size;
 				vec2 of_InverseSize;
+				vec2 of_Unjitter;
 			};
 
 			layout(location = 0) out vec2 ofFragData0;
@@ -175,7 +186,7 @@ final class MotionVectors {
 				}
 
 				vec2 was = (before.xy / before.w) * 0.5 + 0.5;
-				ofFragData0 = (was - uv) * of_Size;
+				ofFragData0 = (was - uv) * of_Size + of_Unjitter;
 			}
 			""", ClipSpace.REVERSED.w, ClipSpace.REVERSED.z);
 
@@ -281,7 +292,8 @@ final class MotionVectors {
 					.putMat4f(this.fromScreen)
 					.putMat4f(this.toPreviousClip)
 					.putVec2(width, height)
-					.putVec2(1.0F / width, 1.0F / height);
+					.putVec2(1.0F / width, 1.0F / height)
+					.putVec2(DlssJitter.motionCorrectionX(), DlssJitter.motionCorrectionY());
 		}
 
 		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, this.vectors.view(),

@@ -68,6 +68,14 @@ public final class CapturedProjection {
 	}
 
 	/**
+	 * Whether a matrix handed to the level's projection buffer is the level's own perspective, by the
+	 * same three tests {@link #capture} keeps the hand and the flat matrices out with.
+	 */
+	public static boolean isLevel(Matrix4fc rendered) {
+		return !HandDraw.drawing() && rendered.m00() != 0.0F && perspective(rendered);
+	}
+
+	/**
 	 * The matrix the world was drawn with this frame, or the fallback when nothing captured it.
 	 *
 	 * @param fallback the camera's own projection, which is the state before the four right hand

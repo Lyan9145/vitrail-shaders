@@ -4,6 +4,7 @@ import dev.vitrail.dh.DhDepth;
 import dev.vitrail.pack.id.NameIds;
 import dev.vitrail.pack.model.RenderStage;
 import dev.vitrail.pack.target.PackDirectives;
+import dev.vitrail.render.dlss.DlssJitter;
 import dev.vitrail.render.timing.PassTimings;
 import dev.vitrail.uniform.ClipSpace;
 import dev.vitrail.uniform.values.FrameSmoothed;
@@ -447,20 +448,24 @@ public final class FrameState implements WorldState {
 
 	private void advanceView(Minecraft minecraft, CameraRenderState cameraState) {
 		int renderDistance = minecraft.options.getEffectiveRenderDistance();
-		Matrix4fc rendered = CapturedProjection.rendered(cameraState.projectionMatrix);
+		// The camera's projection moved by DLSS's sub-pixel offset on a frame DLSS draws, which is
+		// how the uploaded level matrix was moved too (ProjectionMatrixBufferMixin), so the pair the
+		// bob is split out of below still multiplies back into the matrix the level was drawn with.
+		Matrix4fc camera = DlssJitter.applied(cameraState.projectionMatrix);
+		Matrix4fc rendered = CapturedProjection.rendered(camera);
 
 		// The bob goes to the model view and the projection is published clean, which is where a
 		// pack expects both. Only once the two have been multiplied back together and found to be
 		// the matrix the level was really drawn with: a term this engine failed to intercept would
 		// otherwise be missing from one and not made up for by the other.
-		boolean split = CameraBob.agrees(cameraState.projectionMatrix, rendered);
+		boolean split = CameraBob.agrees(camera, rendered);
 
 		// The render distance in blocks, which is a quarter of the plane the game actually clips
 		// at: Camera sets depthFar to max(renderDistance * 4, cloudRange * 16). That quarter is
 		// what Iris hands out, so every linearisation in every pack of the corpus is written
 		// against it, and correcting it here would make all of them wrong at once.
 		this.view.advance(cameraState.viewRotationMatrix, CameraBob.taken(),
-				split ? cameraState.projectionMatrix : rendered, renderDistance * 16.0F,
+				split ? camera : rendered, renderDistance * 16.0F,
 				renderDistance);
 
 		// And what Distant Horizons drew with, which is nothing at all on the sessions that have no

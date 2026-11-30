@@ -1045,3 +1045,23 @@ MIT License
   in the shader from textureSize, the optional noise-detection term of RCAS is not carried, the
   reference itself compiling it out by default, and the sharpness is baked at the 0.2 stops the
   FSR demo ships with.
+
+NVIDIA Streamline SDK, https://github.com/NVIDIA-RTX/Streamline
+Copyright (c) 2022-2026 NVIDIA CORPORATION
+MIT License (the Streamline core, sl.interposer.dll and its headers)
+
+  common/src/main/java/dev/vitrail/render/dlss/ calls sl.interposer.dll through the Java foreign
+  function interface. The structure layouts, GUIDs, versions and enumeration values it writes were
+  read off the SDK 2.14.16 headers (sl.h, sl_consts.h, sl_core_types.h, sl_dlss.h, sl_dlss_g.h,
+  sl_reflex.h, sl_pcl.h), with the offsets printed by a program compiled against them. No
+  Streamline code is copied, and no NVIDIA binary is distributed: the player downloads the SDK and
+  names its folder. The DLSS and DLSS Frame Generation runtime libraries in that SDK
+  (nvngx_dlss.dll, nvngx_dlssg.dll) are under NVIDIA's own RTX SDK licence, not the MIT licence.
+
+DLSSmc, https://github.com/lukeclaw/dlssmc
+CC0 1.0 Universal
+
+  Read on 30 November 2026 as a reference for driving Streamline from Java 25 on Minecraft's
+  Vulkan renderer: routing the game's instance, device, enumeration and swapchain calls through
+  the interposer's exports, and the empirical sign of the sub-pixel jitter on this renderer. The
+  code here is written against Vitrail's own frame and 26.2's call sites, and nothing is copied.

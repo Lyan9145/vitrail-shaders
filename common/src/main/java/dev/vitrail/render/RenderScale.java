@@ -2,6 +2,8 @@ package dev.vitrail.render;
 
 import dev.vitrail.mixin.access.LevelRendererOutlineAccessor;
 import dev.vitrail.mixin.access.RenderTargetAccessor;
+import dev.vitrail.render.dlss.DlssFrameGeneration;
+import dev.vitrail.render.dlss.DlssJitter;
 import dev.vitrail.settings.PackFile;
 import dev.vitrail.Vitrail;
 
@@ -421,6 +423,14 @@ public final class RenderScale {
 		return swapped;
 	}
 
+	/**
+	 * Whether the world being drawn right now is going to DLSS, which is what asks for the motion
+	 * vectors and what jitters the projection. False on every frame {@link #upscaling} is.
+	 */
+	static boolean dlssThisFrame() {
+		return swapped && dlss;
+	}
+
 	/** The window-sized set the game allocated, held only while the scaled set stands in for it. */
 	private static GpuTexture fullColor;
 	private static GpuTextureView fullColorView;
@@ -442,6 +452,15 @@ public final class RenderScale {
 	 * here because this class owns the moment it would run at, between the upscale and the sharpen.
 	 */
 	private static final TemporalAccumulation TEMPORAL = new TemporalAccumulation();
+
+	/**
+	 * NVIDIA DLSS, which takes FSR's place when the player chose it and Streamline is up. Held here
+	 * for the reason the fold is: this class owns the moment the upscale runs at.
+	 */
+	private static final DlssPass DLSS = new DlssPass();
+
+	/** Whether this frame's world is drawn for DLSS, jittered, rather than for FSR. */
+	private static boolean dlss;
 
 	/** Whether the entity outline target is at the scaled size and owes the window its own back. */
 	private static boolean outlineScaled;
@@ -521,7 +540,11 @@ public final class RenderScale {
 		// or the very failure that stopped scaling would freeze the outline scaled for good; and a
 		// world no pack draws stands down with them, the promise of the None road being that the
 		// game is left untouched.
-		if (asked >= WHOLE || !worldComing || !PackChain.drawingPack() || BILINEAR.refused) {
+		// DLSS also runs at the window's own size, which is DLAA: the same swap, a target the size of
+		// the window, and DLSS's anti-aliasing in place of an upscale. FSR has nothing to add there.
+		boolean useDlss = DLSS.available();
+		if ((asked >= WHOLE && !useDlss) || !worldComing || !PackChain.drawingPack()
+				|| BILINEAR.refused) {
 			standDown(main);
 
 			return false;
@@ -529,7 +552,7 @@ public final class RenderScale {
 
 		int width = Math.max(1, main.width * asked / WHOLE);
 		int height = Math.max(1, main.height * asked / WHOLE);
-		if (width >= main.width || height >= main.height) {
+		if (!useDlss && (width >= main.width || height >= main.height)) {
 			standDown(main);
 
 			return false;
@@ -560,6 +583,15 @@ public final class RenderScale {
 		main.height = height;
 		swapped = true;
 
+		// Before the level's projection is uploaded, which is later in this same frame.
+		dlss = useDlss;
+		if (dlss) {
+			DlssJitter.advance(width, height, fullWidth, fullHeight);
+		} else {
+			DlssJitter.stop();
+			DLSS.skipped();
+		}
+
 		return true;
 	}
 
@@ -574,6 +606,10 @@ public final class RenderScale {
 	 */
 	public static void endWorld(RenderTarget main, CommandEncoder encoder) {
 		if (!swapped || main == null) {
+			// Frame generation is told about every frame, the ones without a world included, so that
+			// it can stand down where there is nothing to interpolate.
+			DlssFrameGeneration.frame(false);
+
 			return;
 		}
 
@@ -581,6 +617,11 @@ public final class RenderScale {
 
 		GpuDevice device = RenderSystem.getDevice();
 		GpuTextureView world = ((RenderTargetAccessor) scaled).vitrail$colorTextureView();
+		if (dlss && upscaleWithDlss(main, encoder, device, world)) {
+			return;
+		}
+
+		DlssFrameGeneration.frame(false);
 		RenderPipeline easu = EASU.get(device);
 		RenderPipeline rcas = easu == null ? null : RCAS.get(device);
 		if (easu != null && rcas != null && upscaled != null) {
@@ -657,6 +698,9 @@ public final class RenderScale {
 	}
 
 	private static void release() {
+		DLSS.release();
+		DlssJitter.stop();
+		dlss = false;
 		if (scaled != null) {
 			scaled.destroyBuffers();
 			scaled = null;
@@ -670,6 +714,33 @@ public final class RenderScale {
 		// With them and not on its own latch: the history is the size of the window, so whatever
 		// frees the window-sized pair here has the same reason to free that one.
 		TEMPORAL.release();
+	}
+
+	/**
+	 * The DLSS road out of the world: DLSS writes the window-sized picture into an image of its own,
+	 * which is drawn onto the game's colour target one texel for one, and then frame generation is
+	 * handed that target as the picture without the interface, the interface being drawn onto it
+	 * only after this returns. Answers false, having drawn nothing, when DLSS did not run, and the
+	 * caller then takes the FSR road for this frame.
+	 */
+	private static boolean upscaleWithDlss(RenderTarget main, CommandEncoder encoder, GpuDevice device,
+			GpuTextureView world) {
+		RenderPipeline copy = BILINEAR.get(device);
+		if (copy == null || scaled == null) {
+			return false;
+		}
+
+		GpuTextureView upscaled = DLSS.upscale(encoder, world, scaled.width, scaled.height,
+				main.width, main.height);
+		if (upscaled == null) {
+			return false;
+		}
+
+		draw(encoder, device, copy, upscaled, fullColorView(main), FilterMode.NEAREST, UPSCALE_LABEL);
+		DlssFrameGeneration.frame(DLSS.tagFrameGeneration(encoder, device, quad(device),
+				fullColorView(main), scaled.width, scaled.height, main.width, main.height));
+
+		return true;
 	}
 
 	/** Puts the game's own textures back into the target's fields, closing nothing. */

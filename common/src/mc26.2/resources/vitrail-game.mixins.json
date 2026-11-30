@@ -13,6 +13,10 @@
 		"IntermediaryShaderModuleMixin",
 		"ItemInHandRendererMixin",
 		"SkyRendererMixin",
+		"StreamlineBackendMixin",
+		"StreamlineFrameMixin",
+		"StreamlineInstanceMixin",
+		"StreamlineSurfaceMixin",
 		"VulkanBindGroupLayoutMixin"
 	]
 }

@@ -8,6 +8,7 @@ import dev.vitrail.render.ShadowAmortisation;
 import dev.vitrail.render.StartupGuard;
 import dev.vitrail.render.TemporalAccumulation;
 import dev.vitrail.render.TerrainDraw;
+import dev.vitrail.render.dlss.DlssSettings;
 import dev.vitrail.screen.CompileCard;
 import dev.vitrail.screen.PackScreens;
 import dev.vitrail.ScreenText;
@@ -104,6 +105,15 @@ public final class ConfigEntry implements ConfigEntryPoint {
 			Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "temporal_fold");
 
 	/** Whether the compiling corner shows, last on the engine page since it draws nothing. */
+	private static final Identifier UPSCALER =
+			Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "upscaler");
+
+	private static final Identifier DLSS_PRESET =
+			Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "dlss_preset");
+
+	private static final Identifier FRAME_GENERATION =
+			Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "frame_generation");
+
 	private static final Identifier COMPILE_CARD =
 			Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "compile_card");
 
@@ -136,6 +146,9 @@ public final class ConfigEntry implements ConfigEntryPoint {
 							.addOption(shadowDistance(builder))
 							.addOption(shadowMapScale(builder))
 							.addOption(renderScale(builder))
+							.addOption(upscaler(builder))
+							.addOption(dlssPreset(builder))
+							.addOption(frameGeneration(builder))
 							.addOption(temporalFold(builder))
 							.addOption(shadowAmortisation(builder))
 							.addOption(graphicsApi(builder))
@@ -283,6 +296,54 @@ public final class ConfigEntry implements ConfigEntryPoint {
 				// LATER launch starts on and costs the running frame nothing at all. Sodium's own
 				// impact labels are about the frame being drawn.
 				.setStorageHandler(() -> {});
+	}
+
+	/**
+	 * FSR or DLSS. Stored in {@code vitrail/dlss.properties} rather than in the pack's file, because
+	 * whether Streamline is loaded at all is decided from it before the game has a window.
+	 */
+	private static OptionBuilder upscaler(ConfigBuilder builder) {
+		return builder.createEnumOption(UPSCALER, DlssSettings.Upscaler.class)
+				.setName(Component.translatable(ScreenText.UPSCALER))
+				.setTooltip(_ -> Component.translatable(ScreenText.UPSCALER_TOOLTIP))
+				.setDefaultValue(DlssSettings.DEFAULT_UPSCALER)
+				.setBinding(DlssSettings::setUpscaler, DlssSettings::upscaler)
+				.setElementNameProvider(chosen -> Component.translatable(switch (chosen) {
+					case FSR -> ScreenText.UPSCALER_FSR;
+					case DLSS -> ScreenText.UPSCALER_DLSS;
+				}))
+				.setStorageHandler(() -> {})
+				.setImpact(OptionImpact.MEDIUM);
+	}
+
+	private static OptionBuilder dlssPreset(ConfigBuilder builder) {
+		return builder.createEnumOption(DLSS_PRESET, DlssSettings.Preset.class)
+				.setName(Component.translatable(ScreenText.DLSS_PRESET))
+				.setTooltip(_ -> Component.translatable(ScreenText.DLSS_PRESET_TOOLTIP))
+				.setDefaultValue(DlssSettings.DEFAULT_PRESET)
+				.setBinding(DlssSettings::setPreset, DlssSettings::preset)
+				.setElementNameProvider(chosen -> chosen == DlssSettings.Preset.DEFAULT
+						? Component.translatable(ScreenText.DLSS_PRESET_DEFAULT)
+						: Component.literal(chosen.name()))
+				.setEnabledProvider(state -> state.readEnumOption(UPSCALER, DlssSettings.Upscaler.class)
+						== DlssSettings.Upscaler.DLSS, UPSCALER)
+				.setStorageHandler(() -> {})
+				.setImpact(OptionImpact.LOW);
+	}
+
+	private static OptionBuilder frameGeneration(ConfigBuilder builder) {
+		return builder.createEnumOption(FRAME_GENERATION, DlssSettings.FrameGeneration.class)
+				.setName(Component.translatable(ScreenText.FRAME_GENERATION))
+				.setTooltip(_ -> Component.translatable(ScreenText.FRAME_GENERATION_TOOLTIP))
+				.setDefaultValue(DlssSettings.DEFAULT_FRAME_GENERATION)
+				.setBinding(DlssSettings::setFrameGeneration, DlssSettings::frameGeneration)
+				.setElementNameProvider(chosen -> chosen == DlssSettings.FrameGeneration.OFF
+						? Component.translatable(ScreenText.FRAME_GENERATION_OFF)
+						: Component.literal((chosen.generated() + 1) + "x"))
+				.setEnabledProvider(state -> state.readEnumOption(UPSCALER, DlssSettings.Upscaler.class)
+						== DlssSettings.Upscaler.DLSS, UPSCALER)
+				.setStorageHandler(() -> {})
+				.setImpact(OptionImpact.MEDIUM);
 	}
 
 	/**
