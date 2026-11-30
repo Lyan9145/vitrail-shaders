@@ -150,6 +150,16 @@ public final class PackChain {
 		return chain == null || chain.targets == null ? null : chain.targets.depth().opaque();
 	}
 
+	/**
+	 * This frame's depth taken before the hand was drawn, the pack's {@code depthtex2}, or null on a
+	 * frame the pack drew no hand. Where it differs from {@link #opaqueDepth} the pixel is the hand.
+	 */
+	static GpuTextureView handlessDepth() {
+		PackChain chain = active;
+
+		return chain == null || chain.targets == null ? null : chain.targets.depth().preHand();
+	}
+
 	/** The values of the frame being drawn, whose matrices DLSS is handed, or null while no chain draws. */
 	static PackValues frameValues() {
 		PackChain chain = active;
@@ -2336,7 +2346,8 @@ public final class PackChain {
 		if (RenderScale.upscaling()
 				&& (TemporalAccumulation.wanted() || RenderScale.dlssThisFrame())) {
 			vectors.draw(device.createCommandEncoder(), device, this.quad,
-					this.targets.depth().opaque(), ready.main().width, ready.main().height,
+					this.targets.depth().opaque(), this.targets.depth().preHand(),
+					ready.main().width, ready.main().height,
 					this.values.view(), this.values.world());
 		} else {
 			vectors.standDown();

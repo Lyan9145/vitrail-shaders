@@ -27,6 +27,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.client.renderer.MappableRingBuffer;
 
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3dc;
 
 import java.util.Optional;
@@ -124,13 +125,19 @@ final class MotionVectors {
 	/** The depth of the opaque world, in the volume the device wrote it in. */
 	private static final String SCENE = "DepthSampler";
 
+	/**
+	 * The same depth taken before the player's hand was drawn, which is the pack's {@code depthtex2}.
+	 * Where the two differ the pixel is the hand.
+	 */
+	private static final String HANDLESS = "HandlessSampler";
+
 	private static final String UNIFORM_BLOCK = "OfMotionVectors";
 
 	/**
-	 * Two matrices and three pairs, which std140 lays out at 64, 64, 8, 8 and 8, rounded up to the
-	 * block's sixteen.
+	 * Three matrices, three pairs and a float, which std140 lays out at 64, 64, 64, 8, 8, 8 and 4,
+	 * rounded up to the block's sixteen.
 	 */
-	private static final int BLOCK_BYTES = 160;
+	private static final int BLOCK_BYTES = 224;
 
 	/** Two triangles, the quad every full screen pass of this engine draws. */
 	private static final int VERTICES = 6;
@@ -159,23 +166,39 @@ final class MotionVectors {
 			#version 460 core
 
 			uniform sampler2D DepthSampler;
+			uniform sampler2D HandlessSampler;
 
 			layout(std140) uniform OfMotionVectors {
 				mat4 of_FromScreen;
 				mat4 of_ToPreviousClip;
+				mat4 of_HandToPrevious;
 				vec2 of_Size;
 				vec2 of_InverseSize;
 				vec2 of_Unjitter;
+				float of_HandMask;
 			};
 
 			layout(location = 0) out vec2 ofFragData0;
 
 			void main() {
 				vec2 uv = gl_FragCoord.xy * of_InverseSize;
-				float depth = (texture(DepthSampler, uv).r - %s) / %s;
+				float sampled = texture(DepthSampler, uv).r;
 
-				vec4 here = of_FromScreen * vec4(uv * 2.0 - 1.0, depth, 1.0);
-				vec4 before = of_ToPreviousClip * (here / here.w);
+				float depth = (sampled - %s) / %s;
+				vec4 clip = vec4(uv * 2.0 - 1.0, depth, 1.0);
+
+				// The hand. It is drawn through a volume of its own and held to the screen, so its
+				// depth reprojected through the world's camera is a position nowhere near it, and the
+				// vector that came out of that dragged the hand's old pixels across the world behind
+				// it. Reprojected through its own pair instead, which is nought while only the camera
+				// turns and the walk bob while it walks.
+				vec4 before;
+				if (of_HandMask > 0.5 && sampled != texture(HandlessSampler, uv).r) {
+					before = of_HandToPrevious * clip;
+				} else {
+					vec4 here = of_FromScreen * clip;
+					before = of_ToPreviousClip * (here / here.w);
+				}
 
 				// Behind the previous camera, so there is no previous pixel to point at. Nought says
 				// the pixel did not move, which is wrong and bounded; anything else off screen would
@@ -200,6 +223,15 @@ final class MotionVectors {
 
 	private final Matrix4f fromScreen = new Matrix4f();
 	private final Matrix4f toPreviousClip = new Matrix4f();
+
+	/**
+	 * The hand's clip space of this frame to the previous frame's, and the matrix the hand was drawn
+	 * through the frame before, kept while hands are drawn on consecutive frames.
+	 */
+	private final Matrix4f handToPrevious = new Matrix4f();
+	private final Matrix4f handBefore = new Matrix4f();
+	private final Matrix4f handScratch = new Matrix4f();
+	private boolean handSeeded;
 
 	private RenderPipeline pipeline;
 	private TargetSurface vectors;
@@ -245,13 +277,15 @@ final class MotionVectors {
 	 * screen image and a pass spent on nobody. Deciding that is the caller's, and the other side of
 	 * the decision is {@link #standDown}, which gives the image back.
 	 *
-	 * @param depth the opaque world's depth as a pack reads it, forward over 0..1, which the
-	 *              fragment stage puts back into the device volume
-	 * @param view  the frame's matrices, already advanced, so its previous pair is the frame before
-	 * @param world the frame's values, for the camera of this frame and of the one before
+	 * @param depth    the opaque world's depth as a pack reads it, forward over 0..1, which the
+	 *                 fragment stage puts back into the device volume
+	 * @param handless the same depth before the hand was drawn, or null on a frame this engine drew
+	 *                 no hand of its own, in which case no pixel is taken for the hand
+	 * @param view     the frame's matrices, already advanced, so its previous pair is the frame before
+	 * @param world    the frame's values, for the camera of this frame and of the one before
 	 */
 	void draw(CommandEncoder encoder, GpuDevice device, GpuBuffer quad, GpuTextureView depth,
-			int width, int height, ViewMatrices view, WorldState world) {
+			GpuTextureView handless, int width, int height, ViewMatrices view, WorldState world) {
 		this.drawn = false;
 		if (quad == null || depth == null || !ensure(width, height)) {
 			return;
@@ -286,14 +320,32 @@ final class MotionVectors {
 				.translate((float) (now.x() - before.x()), (float) (now.y() - before.y()),
 						(float) (now.z() - before.z()));
 
+		// The hand's own pair. Its first frame has no history, and the identity there writes nought,
+		// which is what the hand held to the screen mostly is anyway.
+		Matrix4fc hand = handless == null ? null : HandDraw.lastDrawn();
+		if (hand == null) {
+			this.handSeeded = false;
+			this.handToPrevious.identity();
+		} else {
+			if (!this.handSeeded) {
+				this.handBefore.set(hand);
+			}
+
+			this.handToPrevious.set(this.handBefore).mul(this.handScratch.set(hand).invert());
+			this.handBefore.set(hand);
+			this.handSeeded = true;
+		}
+
 		this.block.rotate();
 		try (GpuBufferSlice.MappedView mapped = this.block.currentBuffer().map(false, true)) {
 			Std140Builder.intoBuffer(mapped.data())
 					.putMat4f(this.fromScreen)
 					.putMat4f(this.toPreviousClip)
+					.putMat4f(this.handToPrevious)
 					.putVec2(width, height)
 					.putVec2(1.0F / width, 1.0F / height)
-					.putVec2(DlssJitter.motionCorrectionX(), DlssJitter.motionCorrectionY());
+					.putVec2(DlssJitter.motionCorrectionX(), DlssJitter.motionCorrectionY())
+					.putFloat(handless == null ? 0.0F : 1.0F);
 		}
 
 		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, this.vectors.view(),
@@ -305,6 +357,11 @@ final class MotionVectors {
 			// NEAREST, because a filtered depth between two surfaces is a position on neither of
 			// them and the vector drawn from it points at nothing.
 			GraphicsApi.bindTexture(pass, SCENE, depth,
+					RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+			// The opaque depth again where there is no image without the hand, which is every frame
+			// the pack does not draw the hand: the mask is off then and the binding only fills the
+			// slot the layout declares.
+			GraphicsApi.bindTexture(pass, HANDLESS, handless == null ? depth : handless,
 					RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
 			pass.draw(VERTICES, 1, 0, 0);
 		}
@@ -428,7 +485,7 @@ final class MotionVectors {
 				.withVertexShader(VERTEX_ID)
 				.withFragmentShader(FRAGMENT_ID)
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
-				.withBindGroupLayout(GraphicsApi.blockAndSamplers(UNIFORM_BLOCK, SCENE))
+				.withBindGroupLayout(GraphicsApi.blockAndSamplers(UNIFORM_BLOCK, SCENE, HANDLESS))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
 				.withColorTargetState(new ColorTargetState(Optional.empty(), FORMAT,
 						ColorTargetState.WRITE_ALL))

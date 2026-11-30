@@ -32,7 +32,7 @@ public final class DlssUpscaling {
 	/** Viewport one, the upscaler's own: frame generation has nought. */
 	public static final MemorySegment VIEWPORT = DlssFrameGeneration.viewport(1);
 
-	private static final int MAX_TAGS = 4;
+	private static final int MAX_TAGS = 6;
 	private static final long RESOURCE_BYTES = 112;
 	private static final long TAG_BYTES = 64;
 

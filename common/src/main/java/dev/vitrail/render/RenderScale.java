@@ -730,8 +730,8 @@ public final class RenderScale {
 			return false;
 		}
 
-		GpuTextureView upscaled = DLSS.upscale(encoder, world, scaled.width, scaled.height,
-				main.width, main.height);
+		GpuTextureView upscaled = DLSS.upscale(encoder, device, quad(device), world, scaled.width,
+				scaled.height, main.width, main.height);
 		if (upscaled == null) {
 			return false;
 		}

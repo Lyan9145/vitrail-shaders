@@ -3,6 +3,8 @@ package dev.vitrail.render;
 import dev.vitrail.Vitrail;
 
 import com.mojang.blaze3d.GpuDeviceLossException;
+import dev.vitrail.render.dlss.DlssJitter;
+
 import com.mojang.blaze3d.ProjectionType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -260,6 +262,15 @@ public final class HandDraw {
 	}
 
 	/**
+	 * The whole matrix the hand was last drawn through, the bob and DLSS's offset in it, or null
+	 * before any hand was drawn. Asked after the hand's halves have run, by the motion vector pass,
+	 * which reprojects the hand's own pixels through this frame's and the previous frame's.
+	 */
+	static Matrix4fc lastDrawn() {
+		return instance == null ? null : instance.drawn;
+	}
+
+	/**
 	 * The bob the volume above was built against, or null when the hand is not being drawn, which is
 	 * the left factor a hand program is handed as {@code of_CameraBob}.
 	 * <p>
@@ -432,6 +443,12 @@ public final class HandDraw {
 		// back to the middle of the range, where a reversed z keeps everything the camera can see.
 		this.volume.translation(0.0F, 0.0F, (1.0F - DEPTH) / 2.0F).scale(1.0F, 1.0F, DEPTH)
 				.mul(this.perspective.getMatrix(this.head));
+		// DLSS's sub-pixel offset of this frame, the one the level was drawn with. Before the bob, in
+		// clip space, so the hand lands where the world's jitter would put it; and here, on the one
+		// matrix both the device and the pack's hand program are handed, so the two stay one. A hand
+		// left steady while everything behind it moves by the offset is a hand DLSS takes back by the
+		// offset every frame, which shows as a soft, swimming outline.
+		DlssJitter.apply(this.volume);
 		this.drawn.set(this.volume).mul(CameraBob.pose());
 
 		RenderSystem.backupProjectionMatrix();

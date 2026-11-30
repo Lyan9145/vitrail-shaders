@@ -116,8 +116,14 @@ game's blit waits on, and the game hangs the next time it waits for the GPU.
 Everything the [temporal fold](render-scale.md#folding-the-frames-together) does not carry,
 DLSS does not get either. **The motion vectors are the camera's alone**, so a mob walking across a
 still screen is handed a vector of zero, and DLSS's history clamping is what keeps that to a faint
-trail. The hand is drawn into the same picture and is not jittered, so it is anti-aliased less than
-the world.
+trail.
+
+**The hand is the exception, where the pack draws it.** It is jittered with the world, its pixels
+are reprojected through its own projection rather than the world's (so turning gives it no motion
+and walking gives it the bob), DLSS is handed its depth at the near plane so the world it uncovers
+is seen as uncovered, and a thin band around its outline asks DLSS to favour the current frame.
+What is still not carried is the hand's own animation, the swing and the item being raised, which
+DLSS's clamping has to absorb as it does for mobs.
 
 DLSS also runs after the pack's tone mapping and post-processing rather than before, which is not
 where NVIDIA asks for it. Moving it earlier means cutting into the pack's own composite chain at a
