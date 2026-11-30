@@ -35,7 +35,9 @@ import org.joml.Vector3dc;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
+import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * The frame's DLSS work: the upscale of the world on Streamline viewport one, and the inputs frame
@@ -204,7 +206,10 @@ final class DlssPass {
 
 	/**
 	 * DLSS's bias towards the current frame, raised on every pixel of the world whose history is the
-	 * hand, and nowhere else: the hand itself keeps its history, which is what anti-aliases it.
+	 * hand, and on the hand itself by {@code hand.bias}. The hand's history is wrong whenever it moves
+	 * on its own, swaying behind the camera or swinging, because that animation is in its model and in
+	 * no matrix its motion can be rebuilt from; at a render scale under a hundred DLSS leans on history
+	 * hard enough for that to show as a ghost, and the bias is what stops it leaning there.
 	 * <p>
 	 * <strong>Found by following each pixel's own vector, not by a band of a fixed width.</strong>
 	 * The history of a pixel is read where its motion vector points. The hand is held to the screen,
@@ -234,7 +239,9 @@ final class DlssPass {
 				ivec2 last = textureSize(DepthSampler, 0) - 1;
 				ivec2 here = ivec2(gl_FragCoord.xy);
 				float bias = 0.0;
-				if (!hand(here, last)) {
+				if (hand(here, last)) {
+					bias = HAND_BIAS;
+				} else {
 					vec2 vector = texelFetch(MotionSampler, here, 0).rg;
 					ivec2 was = ivec2(floor(gl_FragCoord.xy + vector));
 					for (int y = -2; y <= 2 && bias == 0.0; y += 2) {
@@ -255,13 +262,14 @@ final class DlssPass {
 	private static final class HandPass {
 
 		private final Identifier fragment;
-		private final String source;
+		private final Supplier<String> source;
 		private final GpuFormat format;
 		private final String[] samplers;
 		private RenderPipeline pipeline;
 		private boolean refused;
 
-		private HandPass(String name, String source, GpuFormat format, String... samplers) {
+		private HandPass(String name, Supplier<String> source, GpuFormat format,
+				String... samplers) {
 			this.fragment = Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "dlss/" + name);
 			this.source = source;
 			this.format = format;
@@ -361,11 +369,15 @@ final class DlssPass {
 	private static final String HANDLESS_SAMPLER = "HandlessSampler";
 	private static final String MOTION_SAMPLER = "MotionSampler";
 
-	private static final HandPass HAND_DEPTH_PASS = new HandPass("hand_depth", HAND_DEPTH,
+	private static final HandPass HAND_DEPTH_PASS = new HandPass("hand_depth", () -> HAND_DEPTH,
 			GpuFormat.R32_FLOAT, DEPTH_SAMPLER, HANDLESS_SAMPLER);
-	private static final HandPass HAND_MASK_PASS = new HandPass("hand_mask", HAND_MASK,
+	// The hand's bias is baked into the source when the pass is compiled, the settings file having
+	// been read once at startup.
+	private static final HandPass HAND_MASK_PASS = new HandPass("hand_mask",
+			() -> HAND_MASK.replace("HAND_BIAS",
+					String.format(Locale.ROOT, "%.3f", DlssSettings.handBias())),
 			GpuFormat.R8_UNORM, DEPTH_SAMPLER, HANDLESS_SAMPLER, MOTION_SAMPLER);
-	private static final HandPass UI_ALPHA_PASS = new HandPass("ui_alpha", UI_ALPHA,
+	private static final HandPass UI_ALPHA_PASS = new HandPass("ui_alpha", () -> UI_ALPHA,
 			GpuFormat.R8_UNORM, FINAL_SAMPLER, HUDLESS_SAMPLER, DEPTH_SAMPLER, HANDLESS_SAMPLER);
 
 	private static final ShaderSource SOURCE = GraphicsApi.source((id, type) -> {
@@ -381,7 +393,7 @@ final class DlssPass {
 
 		for (HandPass pass : new HandPass[] {HAND_DEPTH_PASS, HAND_MASK_PASS, UI_ALPHA_PASS}) {
 			if (pass.fragment.equals(id)) {
-				return pass.source;
+				return pass.source.get();
 			}
 		}
 

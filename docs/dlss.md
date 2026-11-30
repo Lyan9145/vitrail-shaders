@@ -132,11 +132,12 @@ component negated) and the picture before the interface, on Streamline viewport 
 constants are expressed in that orientation too. The upscaler keeps the images as drawn, on
 viewport 1, so the two never compete for one set of tags.
 
-**The hand and the interface are not interpolated.** At the very end of each frame, just before
-the game presents it, frame generation is handed an interface alpha: every pixel the interface drew
-over the picture, plus the hand with a pixel of margin. Generated frames take those pixels from the
-rendered frame instead of interpolating them, so the hand does not smear into the world rushing past
-it. The interface has to be in the same mask, because once an alpha is tagged frame generation stops
+**The hand can be held out of interpolation.** With `framegeneration.holdhand=true`, frame
+generation is handed an interface alpha at the very end of each frame: every pixel the interface
+drew over the picture, plus the hand with a pixel of margin, which generated frames take from the
+rendered frame instead of interpolating. It is off by default, because a hand taken from the
+rendered frame steps at the rendered rate, which at 4x looks worse than the slight trail it removes.
+The interface has to be in the same mask, because once an alpha is tagged frame generation stops
 finding the interface on its own.
 
 **When frame generation switches.** It is switched on at the first frame whose inputs were tagged,
@@ -155,9 +156,13 @@ trail.
 **The hand is the exception, where the pack draws it.** It is jittered with the world, its pixels
 are reprojected through its own projection rather than the world's (so turning gives it no motion
 and walking gives it the bob), DLSS is handed its depth at the near plane so the world it uncovers
-is seen as uncovered, and a thin band around its outline asks DLSS to favour the current frame.
-What is still not carried is the hand's own animation, the swing and the item being raised, which
-DLSS's clamping has to absorb as it does for mobs.
+is seen as uncovered, and every pixel of the world whose history lands on the hand is told to
+ignore that history. What no matrix carries is the hand's own animation: it sways behind the camera
+as you turn and swings as you walk. Its history is therefore wrong whenever it moves on its own, and
+below a render scale of 100% DLSS leans on history hard enough for that to show as a ghost. So DLSS
+is also told to trust the current frame on the hand itself, fully by default. `hand.bias` in
+`dlss.properties`, from 0 to 1, sets how far: lower keeps more of the hand's anti-aliasing and lets
+some of the ghost back.
 
 DLSS also runs after the pack's tone mapping and post-processing rather than before, which is not
 where NVIDIA asks for it. Moving it earlier means cutting into the pack's own composite chain at a

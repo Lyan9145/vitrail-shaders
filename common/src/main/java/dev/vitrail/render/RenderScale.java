@@ -4,6 +4,7 @@ import dev.vitrail.mixin.access.LevelRendererOutlineAccessor;
 import dev.vitrail.mixin.access.RenderTargetAccessor;
 import dev.vitrail.render.dlss.DlssFrameGeneration;
 import dev.vitrail.render.dlss.DlssJitter;
+import dev.vitrail.render.dlss.DlssSettings;
 import dev.vitrail.settings.PackFile;
 import dev.vitrail.Vitrail;
 
@@ -745,11 +746,13 @@ public final class RenderScale {
 
 	/**
 	 * The end of the frame, just before the game blits its colour target to the swapchain: frame
-	 * generation is told which of the presented pixels are interface and hand. Nothing on any frame
-	 * whose inputs were not tagged.
+	 * generation is told which of the presented pixels are interface and hand, when
+	 * {@code framegeneration.holdhand} asks for it. Nothing on any frame whose inputs were not tagged.
 	 */
 	public static void beforePresent(RenderTarget main) {
-		if (main == null || !DlssFrameGeneration.running()) {
+		// Off unless asked for: interpolated, the hand moves at the presented rate, and taken from the
+		// rendered frame it steps at the rendered one, which at 4x reads as worse than a slight trail.
+		if (main == null || !DlssFrameGeneration.running() || !DlssSettings.holdHand()) {
 			return;
 		}
 

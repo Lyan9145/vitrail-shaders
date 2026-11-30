@@ -31,6 +31,12 @@ import java.util.Properties;
  * <li>{@code preload}, an optional library loaded into the process before Streamline is, which is
  * how a frame generation unlocker that hooks Streamline's own start is put in place without being
  * renamed into the JDK's folder.</li>
+ * <li>{@code hand.bias}, nought to one, how far DLSS is told to trust the current frame over its
+ * history on the player's hand, one when it is not said. The hand's own animation, its sway behind
+ * the camera and its swing, is in no matrix its motion can be rebuilt from, so its history is wrong
+ * whenever it moves and shows as a ghost at a render scale under a hundred.</li>
+ * <li>{@code framegeneration.holdhand}, {@code true} to have frame generation take the hand from the
+ * rendered frame instead of interpolating it, off when it is not said.</li>
  * <li>{@code reflex}, {@code boost} or {@code on}, the Reflex mode frame generation runs under, Boost
  * when it is not said.</li>
  * <li>{@code jitter.sign.x} and {@code jitter.sign.y}, plus or minus one, for the convention the
@@ -50,6 +56,8 @@ public final class DlssSettings {
 	private static final String JITTER_SIGN_X = "jitter.sign.x";
 	private static final String JITTER_SIGN_Y = "jitter.sign.y";
 	private static final String REFLEX = "reflex";
+	private static final String HAND_BIAS = "hand.bias";
+	private static final String HOLD_HAND = "framegeneration.holdhand";
 
 	/** Which pass brings a world drawn small back to the window's size. */
 	public enum Upscaler {
@@ -139,6 +147,8 @@ public final class DlssSettings {
 	private static volatile float jitterSignX = 1.0F;
 	private static volatile float jitterSignY = 1.0F;
 	private static volatile Reflex reflex = Reflex.BOOST;
+	private static volatile float handBias = 1.0F;
+	private static volatile boolean holdHand;
 	private static volatile boolean read;
 
 	private DlssSettings() {
@@ -182,6 +192,18 @@ public final class DlssSettings {
 	static Reflex reflex() {
 		ensureRead();
 		return reflex;
+	}
+
+	/** How far DLSS is told to trust the current frame over its history on the hand, 0 to 1. */
+	public static float handBias() {
+		ensureRead();
+		return handBias;
+	}
+
+	/** Whether frame generation takes the hand from the rendered frame rather than interpolating it. */
+	public static boolean holdHand() {
+		ensureRead();
+		return holdHand;
 	}
 
 	public static void setUpscaler(Upscaler asked) {
@@ -235,6 +257,8 @@ public final class DlssSettings {
 		jitterSignX = sign(properties.getProperty(JITTER_SIGN_X));
 		jitterSignY = sign(properties.getProperty(JITTER_SIGN_Y));
 		reflex = parse(Reflex.class, properties.getProperty(REFLEX), Reflex.BOOST);
+		handBias = fraction(properties.getProperty(HAND_BIAS), 1.0F);
+		holdHand = Boolean.parseBoolean(properties.getProperty(HOLD_HAND, "false").trim());
 		read = true;
 	}
 
@@ -266,6 +290,14 @@ public final class DlssSettings {
 
 		if (reflex != Reflex.BOOST) {
 			properties.setProperty(REFLEX, reflex.name().toLowerCase(Locale.ROOT));
+		}
+
+		if (handBias != 1.0F) {
+			properties.setProperty(HAND_BIAS, Float.toString(handBias));
+		}
+
+		if (holdHand) {
+			properties.setProperty(HOLD_HAND, "true");
 		}
 
 		try {
@@ -312,6 +344,18 @@ public final class DlssSettings {
 
 	private static String blankToNull(String value) {
 		return value == null || value.isBlank() ? null : value.trim();
+	}
+
+	private static float fraction(String value, float fallback) {
+		if (value == null) {
+			return fallback;
+		}
+
+		try {
+			return Math.clamp(Float.parseFloat(value.trim()), 0.0F, 1.0F);
+		} catch (NumberFormatException e) {
+			return fallback;
+		}
 	}
 
 	private static float sign(String value) {
