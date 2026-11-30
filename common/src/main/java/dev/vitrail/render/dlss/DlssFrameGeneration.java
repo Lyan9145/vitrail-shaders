@@ -70,6 +70,12 @@ public final class DlssFrameGeneration {
 	/** How much of the display's rate Auto has to reach before it stops adding frames. */
 	private static final double AUTO_FILL = 0.95;
 
+	/** The share of the rendered rate a step up has to keep for Auto to stay on it. */
+	private static final double AUTO_KEEP = 0.85;
+
+	/** How long Auto waits after stepping back before it tries the step up again. */
+	private static final long AUTO_HOLD_NANOS = 30_000_000_000L;
+
 	private static boolean on;
 	private static int generated;
 	private static boolean suspended;
@@ -96,8 +102,12 @@ public final class DlssFrameGeneration {
 	/** Auto's measure of the rendered rate, its last wish, and the frame of its next look. */
 	private static long autoSince;
 	private static int autoFrames;
-	private static int autoWish;
 	private static int autoCount = 1;
+	private static boolean autoTrying;
+	private static long autoHeldUntil;
+
+	/** The rendered rate measured at each count, by the count, nought where none was measured. */
+	private static final double[] autoRates = new double[6];
 	private static String lastState = "not started";
 
 	private DlssFrameGeneration() {
@@ -317,14 +327,20 @@ public final class DlssFrameGeneration {
 	}
 
 	/**
-	 * The count {@link DlssSettings.FrameGeneration#AUTO} runs: the fewest generated frames that
-	 * bring the presented rate up to the display's, which is what Dynamic Multi Frame Generation does
-	 * on Direct3D 12 and is not offered on Vulkan. Frames past the display's rate are never seen and
-	 * are not free: on a card where generation runs on the shader cores they are paid for in rendered
-	 * frames, and the rendered rate is the one the hand on the mouse feels.
+	 * The count {@link DlssSettings.FrameGeneration#AUTO} runs: as few generated frames as fill the
+	 * display, but never one that costs more rendered frames than it is worth. It stands in for
+	 * Dynamic Multi Frame Generation, which Direct3D 12 has and Vulkan does not.
 	 * <p>
-	 * Looked at every couple of seconds' worth of frames, and moved only when two looks in a row
-	 * agree, because the rendered rate it measures moves with the count it chooses.
+	 * <strong>It measures what a step costs rather than assuming it is free.</strong> On a card
+	 * where generation runs on the shader cores, as on RTX 30 through MFG Unlocker, every frame made
+	 * is paid for in rendered frames: measured at 2560x1600, 63 rendered a second at 2x, 49 at 3x,
+	 * 44 at 4x and 35 at 5x, with Reflex's own latency rising from 37 ms to 52 ms. A rule that only
+	 * asked whether the display was full climbed that whole ladder, since each step lowered the rate
+	 * it was trying to fill. So the rendered rate is kept for each count it has run at; a step up is
+	 * tried only while the display is not full, kept only if it lost less than {@link #AUTO_KEEP} of
+	 * the rendered rate, and after a step back the step up is not tried again for
+	 * {@link #AUTO_HOLD_NANOS}. A step down is taken whenever the count below is known to fill the
+	 * display on its own.
 	 */
 	private static int autoCount(boolean want) {
 		long now = System.nanoTime();
@@ -342,19 +358,38 @@ public final class DlssFrameGeneration {
 			return autoCount;
 		}
 
-		double renderedRate = (autoFrames - 1) / Math.max(1.0e-3, (now - autoSince) / 1.0e9);
+		double rate = (autoFrames - 1) / Math.max(1.0e-3, (now - autoSince) / 1.0e9);
 		autoFrames = 0;
+		int current = autoCount;
+		// Averaged with what was measured at this count before, so one odd stretch does not decide.
+		autoRates[current] = autoRates[current] == 0.0 ? rate : 0.5 * (autoRates[current] + rate);
 		int refresh = displayRefresh();
-		int ceiling = maxGenerated > 0 ? maxGenerated : 3;
-		int wish = Math.clamp((int) Math.ceil(AUTO_FILL * refresh / renderedRate) - 1, 1, ceiling);
-		if (wish != autoCount && wish == autoWish) {
-			Vitrail.logger().info(String.format(Locale.ROOT, "Frame generation Auto: %.0f rendered "
-					+ "a second for a %d Hz display, generating %d instead of %d", renderedRate,
-					refresh, wish, autoCount));
-			autoCount = wish;
+		int ceiling = Math.min(autoRates.length - 1, maxGenerated > 0 ? maxGenerated : 3);
+		double fill = AUTO_FILL * refresh;
+		int next = current;
+
+		if (autoTrying) {
+			autoTrying = false;
+			double below = autoRates[current - 1];
+			if (below > 0.0 && autoRates[current] < AUTO_KEEP * below) {
+				next = current - 1;
+				autoHeldUntil = now + AUTO_HOLD_NANOS;
+			}
+		} else if (current > 1 && autoRates[current - 1] * current >= fill) {
+			next = current - 1;
+		} else if (autoRates[current] * (current + 1) < fill && current < ceiling
+				&& now >= autoHeldUntil) {
+			next = current + 1;
+			autoTrying = true;
+			autoRates[next] = 0.0;
 		}
 
-		autoWish = wish;
+		if (next != current) {
+			Vitrail.logger().info(String.format(Locale.ROOT, "Frame generation Auto: %.0f rendered a "
+					+ "second at %dx for a %d Hz display, %s %dx", autoRates[current], current + 1,
+					refresh, next > current ? "trying" : "back to", next + 1));
+			autoCount = next;
+		}
 
 		return autoCount;
 	}

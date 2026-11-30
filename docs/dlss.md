@@ -66,13 +66,14 @@ Frame generation always costs latency: a generated frame never sees your input, 
 rendered frame is held back so the frames in between can be made from it. What you feel is the
 **rendered** frame rate, so the rule is to generate only as many frames as the display can show.
 
-- **Use Auto.** It measures the rendered rate every couple of seconds and generates the fewest
-  frames that bring the presented rate up to the display's refresh rate: 2x at 100 rendered frames
-  a second on a 165 Hz screen, more only when the rendered rate is low. A fixed 4x at 60 rendered
-  frames a second presents 240 on that screen, and the 75 frames a second it cannot show are paid
-  for in rendered frames on a card where generation runs on the shader cores, as it does on RTX 20
-  and 30 cards through MFG Unlocker. This emulates NVIDIA's Dynamic Multi Frame Generation, which is
-  Direct3D 12 only.
+- **Use Auto, or 2x.** Auto measures the rendered rate at each count it runs. It tries one more
+  generated frame only while the display is not full, keeps it only if the rendered rate fell by
+  less than 15%, and otherwise steps back and does not try again for 30 seconds. On a card where
+  generation runs on the shader cores, as on RTX 20 and 30 cards through MFG Unlocker, every
+  generated frame costs rendered frames. Measured on an RTX 3070 Ti Laptop GPU at 2560x1600 and a
+  70% render scale: 63 rendered frames a second and 37 ms of Reflex latency at 2x, 44 and 44 ms at
+  4x, 35 and 52 ms at 5x. Auto settles on 2x there. On cards where extra frames are nearly free it
+  goes higher. NVIDIA's own Dynamic Multi Frame Generation does this job on Direct3D 12 only.
 - **Reflex runs in Boost mode** while frame generation is on, which keeps the GPU's clocks up while
   Reflex keeps its queue short. `reflex=on` in `dlss.properties` uses plain low-latency mode.
 - **On a laptop, use the dedicated GPU mode.** In hybrid (Optimus) mode the display hangs off the
