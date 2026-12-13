@@ -79,6 +79,7 @@ public final class Streamline {
 	private static final long FLAG_USE_MANUAL_HOOKING = 1L << 2;
 	private static final long FLAG_FRAME_BASED_TAGGING = 1L << 7;
 
+	private static final int RENDER_API_D3D12 = 1;
 	private static final int RENDER_API_VULKAN = 2;
 	private static final int LOG_LEVEL_DEFAULT = 1;
 
@@ -125,6 +126,8 @@ public final class Streamline {
 
 	private static volatile State state = State.UNTRIED;
 	private static volatile boolean proxied;
+	private static volatile boolean dxgiPreferred;
+	private static volatile boolean d3d12Mode;
 	private static volatile String status = "Streamline was not loaded";
 
 	private static volatile boolean dlssSupported;
@@ -139,6 +142,8 @@ public final class Streamline {
 	private static MethodHandle slSetConstants;
 	private static MethodHandle slSetTagForFrame;
 	private static MethodHandle slEvaluateFeature;
+	private static MethodHandle slSetD3DDevice;
+	private static MethodHandle slUpgradeInterface;
 
 	private static MethodHandle vkCreateInstance;
 	private static MethodHandle vkEnumeratePhysicalDevices;
@@ -177,11 +182,40 @@ public final class Streamline {
 	}
 
 	/**
-	 * Whether the game's Vulkan instance was created through Streamline and every routed call since
-	 * went through it. The question every routed call site asks before it routes.
+	 * Whether the game's Vulkan instance or D3D12 DXGI surface is routed through Streamline and
+	 * every routed call since went through it. The question every routed call site asks before it
+	 * routes.
 	 */
 	public static boolean proxied() {
 		return state == State.ACTIVE && proxied;
+	}
+
+	/**
+	 * Whether the game's Vulkan calls (not D3D12 DXGI) are routed through Streamline.
+	 */
+	public static boolean vulkanProxied() {
+		return proxied() && !d3d12Mode;
+	}
+
+	/**
+	 * Whether Streamline is running on the DXGI D3D12 surface rather than on a Vulkan swapchain.
+	 */
+	public static boolean d3d12() {
+		return state == State.ACTIVE && d3d12Mode && proxied;
+	}
+
+	/**
+	 * Records whether the game is configured to present through Minecraft 26.4's DXGI D3D12 surface.
+	 * Called before the Vulkan instance is created so Streamline waits for the D3D12 surface instead
+	 * of initialising in Vulkan mode.
+	 */
+	public static void preferDxgi(boolean prefer) {
+		dxgiPreferred = prefer;
+	}
+
+	/** Whether Streamline has been told to wait for the DXGI D3D12 surface instead of Vulkan. */
+	public static boolean dxgiPreferred() {
+		return dxgiPreferred;
 	}
 
 	/** Whether DLSS Super Resolution can run this session. */
@@ -221,8 +255,24 @@ public final class Streamline {
 	 * run: Streamline has to be initialised before any Vulkan object exists.
 	 */
 	public static synchronized boolean prepareForInstance() {
+		if (dxgiPreferred) {
+			return false;
+		}
+
+		return init(RENDER_API_VULKAN);
+	}
+
+	/**
+	 * Loads Streamline in Direct3D 12 mode for Minecraft 26.4's DXGI present surface, before the
+	 * surface creates its DXGI factory and D3D12 device.
+	 */
+	public static synchronized boolean prepareForD3D12() {
+		return init(RENDER_API_D3D12);
+	}
+
+	private static boolean init(int renderApi) {
 		if (state != State.UNTRIED) {
-			return state == State.ACTIVE;
+			return state == State.ACTIVE && (renderApi == RENDER_API_D3D12) == d3d12Mode;
 		}
 
 		if (!DlssSettings.asksForStreamline()) {
@@ -262,6 +312,10 @@ public final class Streamline {
 					FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
 			slEvaluateFeature = handle(linker, interposer, "slEvaluateFeature",
 					FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
+			slSetD3DDevice = handle(linker, interposer, "slSetD3DDevice",
+					FunctionDescriptor.of(JAVA_INT, ADDRESS));
+			slUpgradeInterface = handle(linker, interposer, "slUpgradeInterface",
+					FunctionDescriptor.of(JAVA_INT, ADDRESS));
 
 			vkCreateInstance = handle(linker, interposer, "vkCreateInstance",
 					FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
@@ -288,14 +342,16 @@ public final class Streamline {
 			getModuleHandle = handle(linker, kernel, "GetModuleHandleW",
 					FunctionDescriptor.of(ADDRESS, ADDRESS));
 
-			MemorySegment preferences = preferences(arena, directory);
+			MemorySegment preferences = preferences(arena, directory, renderApi);
 			int result = (int) slInit.invokeExact(preferences, SDK_VERSION);
 			if (result != OK) {
 				return fail("slInit answered " + result + " (sl_result.h)", null);
 			}
 
+			d3d12Mode = renderApi == RENDER_API_D3D12;
 			state = State.ACTIVE;
-			status = "Streamline 2.14 loaded from " + directory;
+			status = "Streamline 2.14 (" + (d3d12Mode ? "DXGI D3D12" : "Vulkan") + ") loaded from "
+					+ directory;
 			Vitrail.logger().info("{}", status);
 
 			return true;
@@ -372,7 +428,8 @@ public final class Streamline {
 		return linker.downcallHandle(symbol, descriptor);
 	}
 
-	private static MemorySegment preferences(Arena arena, Path directory) throws ReflectiveOperationException {
+	private static MemorySegment preferences(Arena arena, Path directory, int renderApi)
+			throws ReflectiveOperationException {
 		MethodHandle log = MethodHandles.lookup().findStatic(Streamline.class, "log",
 				MethodType.methodType(void.class, int.class, MemorySegment.class));
 		MemorySegment logStub = Linker.nativeLinker().upcallStub(log,
@@ -381,7 +438,10 @@ public final class Streamline {
 		MemorySegment paths = arena.allocate(ADDRESS);
 		paths.set(ADDRESS, 0, wide(arena, directory.toAbsolutePath().toString()));
 
-		int[] wanted = {FEATURE_DLSS, FEATURE_REFLEX, FEATURE_PCL, FEATURE_DLSS_G};
+		boolean wantFg = DlssSettings.frameGeneration() != DlssSettings.FrameGeneration.OFF;
+		int[] wanted = wantFg
+				? new int[] {FEATURE_DLSS, FEATURE_REFLEX, FEATURE_PCL, FEATURE_DLSS_G}
+				: new int[] {FEATURE_DLSS};
 		MemorySegment features = arena.allocate(JAVA_INT, wanted.length);
 		for (int i = 0; i < wanted.length; i++) {
 			features.setAtIndex(JAVA_INT, i, wanted[i]);
@@ -402,7 +462,7 @@ public final class Streamline {
 		preferences.set(JAVA_INT, 112, 0);
 		preferences.set(ADDRESS, 120, arena.allocateFrom("Minecraft Java Edition with Vitrail"));
 		preferences.set(ADDRESS, 128, arena.allocateFrom(PROJECT_ID));
-		preferences.set(JAVA_INT, 136, RENDER_API_VULKAN);
+		preferences.set(JAVA_INT, 136, renderApi);
 
 		return preferences;
 	}
@@ -531,25 +591,94 @@ public final class Streamline {
 		vkDestroySwapchainKHR.invokeExact(address(device), swapchain, address(allocator));
 	}
 
+	/**
+	 * Hands the D3D12 device created by Minecraft 26.4's DXGI surface to Streamline and queries
+	 * adapter feature support by LUID.
+	 */
+	public static synchronized boolean setD3D12Device(long devicePtr, long adapterLuid) {
+		if (state != State.ACTIVE || !d3d12Mode || devicePtr == 0L) {
+			return false;
+		}
+
+		try {
+			int result = (int) slSetD3DDevice.invokeExact(address(devicePtr));
+			if (result != OK) {
+				chainBroken("slSetD3DDevice answered " + result, null);
+				return false;
+			}
+
+			proxied = true;
+			querySupportLuid(adapterLuid);
+			return true;
+		} catch (Throwable e) {
+			chainBroken("slSetD3DDevice threw", e);
+			return false;
+		}
+	}
+
+	/**
+	 * Upgrades a native D3D12 or DXGI COM interface to a Streamline proxy through
+	 * {@code slUpgradeInterface}, returning the new proxy address or {@code 0L} on failure.
+	 */
+	public static long upgradeInterface(long nativePtr) {
+		if (!d3d12() || nativePtr == 0L) {
+			return 0L;
+		}
+
+		try (Arena arena = Arena.ofConfined()) {
+			MemorySegment slot = arena.allocate(ADDRESS);
+			slot.set(JAVA_LONG, 0, nativePtr);
+			int result = (int) slUpgradeInterface.invokeExact(slot);
+			if (result != OK) {
+				chainBroken("slUpgradeInterface answered " + result, null);
+				return 0L;
+			}
+
+			return slot.get(JAVA_LONG, 0);
+		} catch (Throwable e) {
+			chainBroken("slUpgradeInterface threw", e);
+			return 0L;
+		}
+	}
+
 	/** Asks Streamline what runs on the adapter the device was just created on, and says it. */
 	private static void querySupport(long physicalDevice) {
 		try (Arena arena = Arena.ofConfined()) {
 			MemorySegment adapter = structure(arena, 56, ADAPTER_INFO, 1);
 			adapter.set(ADDRESS, 48, address(physicalDevice));
-			dlssSupported = supported(FEATURE_DLSS, adapter);
-			dlssgSupported = supported(FEATURE_DLSS_G, adapter);
-			reflexSupported = supported(FEATURE_REFLEX, adapter);
-			pclSupported = supported(FEATURE_PCL, adapter);
-			status = status + String.format(Locale.ROOT,
-					"; DLSS %s, DLSS Frame Generation %s, Reflex %s, PCL %s",
-					dlssSupported ? "supported" : "unsupported",
-					dlssgSupported ? "supported" : "unsupported",
-					reflexSupported ? "supported" : "unsupported",
-					pclSupported ? "supported" : "unsupported");
-			Vitrail.logger().info("{}", status);
+			querySupportAdapter(adapter);
 		} catch (Throwable e) {
 			Vitrail.logger().error("Could not ask Streamline what this adapter supports", e);
 		}
+	}
+
+	private static void querySupportLuid(long adapterLuid) {
+		try (Arena arena = Arena.ofConfined()) {
+			MemorySegment luidBytes = arena.allocate(JAVA_LONG);
+			luidBytes.set(JAVA_LONG, 0, adapterLuid);
+			MemorySegment adapter = structure(arena, 56, ADAPTER_INFO, 1);
+			adapter.set(ADDRESS, 32, luidBytes);
+			adapter.set(JAVA_INT, 40, Long.BYTES);
+			adapter.set(ADDRESS, 48, MemorySegment.NULL);
+			querySupportAdapter(adapter);
+		} catch (Throwable e) {
+			Vitrail.logger().error("Could not ask Streamline what this DXGI adapter supports", e);
+		}
+	}
+
+	private static void querySupportAdapter(MemorySegment adapter) throws Throwable {
+		boolean wantFg = DlssSettings.frameGeneration() != DlssSettings.FrameGeneration.OFF;
+		dlssSupported = supported(FEATURE_DLSS, adapter);
+		dlssgSupported = wantFg && supported(FEATURE_DLSS_G, adapter);
+		reflexSupported = wantFg && supported(FEATURE_REFLEX, adapter);
+		pclSupported = wantFg && supported(FEATURE_PCL, adapter);
+		status = status + String.format(Locale.ROOT,
+				"; DLSS %s, DLSS Frame Generation %s, Reflex %s, PCL %s",
+				dlssSupported ? "supported" : "unsupported",
+				dlssgSupported ? "supported" : "unsupported",
+				reflexSupported ? "supported" : "unsupported",
+				pclSupported ? "supported" : "unsupported");
+		Vitrail.logger().info("{}", status);
 	}
 
 	private static boolean supported(int feature, MemorySegment adapter) throws Throwable {

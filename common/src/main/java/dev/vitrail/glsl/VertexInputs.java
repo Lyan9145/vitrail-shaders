@@ -237,7 +237,7 @@ public enum VertexInputs {
 			case FULLSCREEN -> LegacyGlsl.FULLSCREEN_ELEMENTS;
 			case TERRAIN, TERRAIN_SEPARATE_AO -> SodiumVertex.ATTRIBUTES;
 			case ENTITY, ENTITY_FULLBRIGHT -> EntityVertex.ATTRIBUTES;
-			case GLINT -> GlintVertex.ATTRIBUTES;
+			case GLINT -> EntityVertex.ATTRIBUTES;
 			case CRUMBLING -> CrumblingVertex.ATTRIBUTES;
 			case MOVING_BLOCK -> MovingBlockVertex.ATTRIBUTES;
 			case LINES -> LinesVertex.ATTRIBUTES;

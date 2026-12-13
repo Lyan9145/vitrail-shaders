@@ -368,6 +368,12 @@ public final class TranslationCache {
 	static String keyOf(Map<ProgramStage, ExpandedUnit> units,
 			VertexInputs inputs, List<String> boundElements, AlphaTest alphaTest, boolean coverage,
 			String program, Map<String, VolumeAtlas> volumes) {
+		return keyOf(units, inputs, boundElements, alphaTest, coverage, program, volumes, true);
+	}
+
+	static String keyOf(Map<ProgramStage, ExpandedUnit> units,
+			VertexInputs inputs, List<String> boundElements, AlphaTest alphaTest, boolean coverage,
+			String program, Map<String, VolumeAtlas> volumes, boolean gameTextureMatrix) {
 		if (directory == null) {
 			return null;
 		}
@@ -399,6 +405,7 @@ public final class TranslationCache {
 		feed(digest, alphaTest.function().name());
 		digest.update(intBytes(Float.floatToIntBits(alphaTest.reference())));
 		digest.update(new byte[] {(byte) (coverage ? 1 : 0)});
+		digest.update(new byte[] {(byte) (gameTextureMatrix ? 1 : 0)});
 
 		digest.update(intBytes(boundElements.size()));
 		for (String element : boundElements) {

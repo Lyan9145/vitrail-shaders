@@ -1,11 +1,11 @@
 package dev.vitrail.screen;
 
+import dev.vitrail.render.GraphicsApi;
 import dev.vitrail.Vitrail;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
@@ -77,13 +77,13 @@ public final class ScreenDraw {
 		// Likewise the bottom rows, measured from the sprite's bottom rather than from its top.
 		int bottomV = v + (SPRITE_HEIGHT - farHeight);
 
-		graphics.blit(RenderPipelines.GUI_TEXTURED, WIDGETS,
+		graphics.blit(GraphicsApi.guiTexturedPipeline(), WIDGETS,
 				x, y, 0, v, halfWidth, halfHeight, ATLAS, ATLAS);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, WIDGETS,
+		graphics.blit(GraphicsApi.guiTexturedPipeline(), WIDGETS,
 				x + halfWidth, y, rightU, v, farWidth, halfHeight, ATLAS, ATLAS);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, WIDGETS,
+		graphics.blit(GraphicsApi.guiTexturedPipeline(), WIDGETS,
 				x, y + halfHeight, 0, bottomV, halfWidth, farHeight, ATLAS, ATLAS);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, WIDGETS,
+		graphics.blit(GraphicsApi.guiTexturedPipeline(), WIDGETS,
 				x + halfWidth, y + halfHeight, rightU, bottomV, farWidth, farHeight, ATLAS, ATLAS);
 	}
 
@@ -92,11 +92,11 @@ public final class ScreenDraw {
 		int border = 0xDEDEDEDE;
 		int inner = 0xDE000000;
 
-		graphics.fill(RenderPipelines.GUI, x, y, x + width, y + 1, border);
-		graphics.fill(RenderPipelines.GUI, x, y + height - 1, x + width, y + height, border);
-		graphics.fill(RenderPipelines.GUI, x, y + 1, x + 1, y + height - 1, border);
-		graphics.fill(RenderPipelines.GUI, x + width - 1, y + 1, x + width, y + height - 1, border);
-		graphics.fill(RenderPipelines.GUI, x + 1, y + 1, x + width - 1, y + height - 1, inner);
+		graphics.fill(GraphicsApi.guiPipeline(), x, y, x + width, y + 1, border);
+		graphics.fill(GraphicsApi.guiPipeline(), x, y + height - 1, x + width, y + height, border);
+		graphics.fill(GraphicsApi.guiPipeline(), x, y + 1, x + 1, y + height - 1, border);
+		graphics.fill(GraphicsApi.guiPipeline(), x + width - 1, y + 1, x + width, y + height - 1, border);
+		graphics.fill(GraphicsApi.guiPipeline(), x + 1, y + 1, x + width - 1, y + height - 1, inner);
 	}
 
 	/** One line of text on a panel of its own width, which is how a pack's page name is drawn. */
@@ -141,7 +141,7 @@ public final class ScreenDraw {
 	 */
 	public static void clickSound() {
 		Minecraft.getInstance().getSoundManager()
-				.play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1));
+				.play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F, 0.25F));
 	}
 
 	/**
@@ -167,7 +167,7 @@ public final class ScreenDraw {
 		public static final Icon IMPORT_LIT = new Icon(29, 8, 7, 8);
 
 		public void draw(GuiGraphicsExtractor graphics, int x, int y) {
-			graphics.blit(RenderPipelines.GUI_TEXTURED, WIDGETS, x, y, this.u, this.v,
+			graphics.blit(GraphicsApi.guiTexturedPipeline(), WIDGETS, x, y, this.u, this.v,
 					this.width, this.height, ATLAS, ATLAS);
 		}
 
@@ -179,7 +179,7 @@ public final class ScreenDraw {
 		 * because the file it comes from never used it at all.
 		 */
 		public void draw(GuiGraphicsExtractor graphics, int x, int y, int colour) {
-			graphics.blit(RenderPipelines.GUI_TEXTURED, WIDGETS, x, y, this.u, this.v,
+			graphics.blit(GraphicsApi.guiTexturedPipeline(), WIDGETS, x, y, this.u, this.v,
 					this.width, this.height, ATLAS, ATLAS, colour);
 		}
 	}

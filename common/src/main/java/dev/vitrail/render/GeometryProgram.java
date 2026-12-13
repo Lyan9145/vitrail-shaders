@@ -791,25 +791,19 @@ final class GeometryProgram {
 			// each buffer's own and not a constant: Mellow asks for R8 on nought, and a state naming
 			// four channels against a one channel attachment is the pipeline refusing to bind.
 			for (int slot = 0; slot < this.shadowColours.size(); slot++) {
-				builder.withColorTargetState(slot,
-						state(slot, targets.shadowFormat(this.shadowColours.get(slot))));
+				GraphicsApi.withColorTarget(builder, slot, blendOf(slot),
+						targets.shadowFormat(this.shadowColours.get(slot)),
+						ColorTargetState.WRITE_ALL);
 			}
 		} else {
 			for (int slot = 0; slot < this.slots.size(); slot++) {
 				Slot one = this.slots.get(slot);
 				switch (one.bound()) {
-					// Held as a null state, which the backend turns into a colour write mask of
-					// nought while every neighbour carries WRITE_ALL (VulkanRenderPipeline:182-189).
-					// So a pass that covers its outputs hands the device an attachment array whose
-					// elements already differ, blend functions or no blend functions, and has since
-					// long before any of them were read by rank.
-					case UNUSED -> builder.withUnusedColorTargetState(slot);
-					// The mask is written outright and never blended, whatever the pack asked for its
-					// own targets: what it carries is the depth the fragment left, and a depth mixed
-					// with the one behind it is the depth of nothing at all.
-					case COVERAGE -> builder.withColorTargetState(slot, new ColorTargetState(
-							Optional.empty(), one.format(), ColorTargetState.WRITE_ALL));
-					default -> builder.withColorTargetState(slot, state(slot, one.format()));
+					case UNUSED -> GraphicsApi.withUnusedColorTarget(builder, slot);
+					case COVERAGE -> GraphicsApi.withColorTarget(builder, slot, Optional.empty(),
+							one.format(), ColorTargetState.WRITE_ALL);
+					default -> GraphicsApi.withColorTarget(builder, slot, blendOf(slot),
+							one.format(), ColorTargetState.WRITE_ALL);
 				}
 			}
 		}
@@ -923,13 +917,12 @@ final class GeometryProgram {
 	 * @param rank the slot's place among the draw buffers of the program being built, which is what
 	 *             a per buffer directive names its target by
 	 */
-	private ColorTargetState state(int rank, GpuFormat format) {
+	private Optional<com.mojang.blaze3d.pipeline.BlendFunction> blendOf(int rank) {
 		BlendMode asked = BufferBlending.served()
 				? this.targets.blend(this.loaded.path(), rank)
 				: this.targets.blend(this.loaded.path());
 
-		return new ColorTargetState(BlendFunctions.of(asked, this.pass.blend()), format,
-				ColorTargetState.WRITE_ALL);
+		return BlendFunctions.of(asked, this.pass.blend());
 	}
 
 	/**
@@ -1254,17 +1247,7 @@ final class GeometryProgram {
 			builder.withDepthStencilState(this.pipeline.getDepthStencilState());
 		}
 
-		// Null is how the builder holds an unused slot, so null is copied as unused; the count the
-		// pipeline carries beside the array is rebuilt by walking every slot in order.
-		List<@Nullable ColorTargetState> states = GraphicsApi.colorTargets(this.pipeline);
-		for (int slot = 0; slot < states.size(); slot++) {
-			ColorTargetState state = states.get(slot);
-			if (state == null) {
-				builder.withUnusedColorTargetState(slot);
-			} else {
-				builder.withColorTargetState(slot, state);
-			}
-		}
+		GraphicsApi.copyColorTargets(builder, this.pipeline);
 
 		RenderPipeline built = part(builder);
 

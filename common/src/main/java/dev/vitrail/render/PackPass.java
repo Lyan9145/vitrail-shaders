@@ -277,8 +277,8 @@ final class PackPass {
 		if (this.last) {
 			// The alpha of the game's target is left alone: the interface is drawn over it
 			// afterwards and reads it.
-			builder.withColorTargetState(0, new ColorTargetState(Optional.empty(), SCREEN_FORMAT,
-					ColorTargetState.WRITE_COLOR));
+			GraphicsApi.withColorTarget(builder, 0, Optional.empty(), SCREEN_FORMAT,
+					ColorTargetState.WRITE_COLOR);
 		} else {
 			for (int slot = 0; slot < this.attachments.size(); slot++) {
 				int index = this.attachments.get(slot).target();
@@ -295,13 +295,13 @@ final class PackPass {
 				// four packs of the corpus do say otherwise: Mellow and Reverie ask six of their
 				// composites to blend ONE ONE, which is an accumulation. Replacing where a pack
 				// asked to add is not a subtle difference, and nothing about it shows as an error.
-				builder.withColorTargetState(slot, new ColorTargetState(
+				GraphicsApi.withColorTarget(builder, slot,
 						BlendFunctions.of(targets.blend(program), Optional.empty()), format,
-						ColorTargetState.WRITE_ALL));
+						ColorTargetState.WRITE_ALL);
 			}
 
 			for (int slot = this.attachments.size(); slot < this.outputs; slot++) {
-				builder.withUnusedColorTargetState(slot);
+				GraphicsApi.withUnusedColorTarget(builder, slot);
 			}
 		}
 
@@ -603,7 +603,8 @@ final class PackPass {
 					+ " colour targets of the pack and cannot be drawn onto the game's own");
 		}
 
-		try (RenderPass pass = encoder.createRenderPass(this.label, into, Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, this.label, into,
+				Optional.empty())) {
 			record(pass, targets, depthView, distantView, quad, uniforms);
 		}
 	}

@@ -196,7 +196,7 @@ final class FeatureLayer {
 			return VERTEX_ID.equals(id) ? VERTEX : null;
 		});
 
-		this.pipeline = RenderPipeline.builder()
+		this.pipeline = GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID,
 						"pipeline/feature_layer"))
 				.withVertexShader(VERTEX_ID)
@@ -204,11 +204,10 @@ final class FeatureLayer {
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.samplers(SAMPLER))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(
-						Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA), destination,
-						ColorTargetState.WRITE_ALL))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false),
+				Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA), destination,
+				ColorTargetState.WRITE_ALL)
 				.build();
 	}
 
@@ -302,7 +301,7 @@ final class FeatureLayer {
 			return;
 		}
 
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, into, clear)) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into, clear)) {
 			GraphicsApi.setPipeline(pass, this.pipeline);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setVertexBuffer(0, quad.slice());

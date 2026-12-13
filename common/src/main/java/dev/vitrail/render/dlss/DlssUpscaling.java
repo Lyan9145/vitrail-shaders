@@ -271,6 +271,34 @@ public final class DlssUpscaling {
 		tag.set(JAVA_INT, 60, 0);
 	}
 
+	/** Describes one D3D12 texture into a tag slot for DXGI present interop. */
+	public static void describeD3D12(int slot, int type, int lifecycle, long d3dResource, int state) {
+		MemorySegment resource = RESOURCES.asSlice(slot * RESOURCE_BYTES, RESOURCE_BYTES);
+		resource.set(JAVA_INT, 32, 0);
+		resource.set(JAVA_LONG, 40, d3dResource);
+		resource.set(JAVA_LONG, 48, 0L);
+		resource.set(JAVA_LONG, 56, 0L);
+		resource.set(JAVA_INT, 64, state);
+		resource.set(JAVA_INT, 68, 0);
+		resource.set(JAVA_INT, 72, 0);
+		resource.set(JAVA_INT, 76, 0);
+		resource.set(JAVA_INT, 80, 0);
+		resource.set(JAVA_INT, 84, 0);
+		resource.set(JAVA_LONG, 88, 0L);
+		resource.set(JAVA_INT, 96, 0);
+		resource.set(JAVA_INT, 100, 0);
+		resource.set(JAVA_SHORT, 104, (short) 0);
+		resource.set(JAVA_SHORT, 106, (short) 0);
+
+		MemorySegment tag = TAGS.asSlice(slot * TAG_BYTES, TAG_BYTES);
+		tag.set(JAVA_INT, 40, type);
+		tag.set(JAVA_INT, 44, lifecycle);
+		tag.set(JAVA_INT, 48, 0);
+		tag.set(JAVA_INT, 52, 0);
+		tag.set(JAVA_INT, 56, 0);
+		tag.set(JAVA_INT, 60, 0);
+	}
+
 	/** Hands the first {@code count} described slots to Streamline for this frame. */
 	public static int tag(MemorySegment viewport, long token, int count, long commandBuffer)
 			throws Throwable {

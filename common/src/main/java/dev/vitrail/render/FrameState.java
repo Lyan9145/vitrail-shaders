@@ -11,6 +11,7 @@ import dev.vitrail.uniform.values.FrameSmoothed;
 import dev.vitrail.uniform.WorldState;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.textures.GpuTexture;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.TextureFilteringMethod;
@@ -19,7 +20,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.EndFlashState;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Holder;
@@ -586,8 +586,8 @@ public final class FrameState implements WorldState {
 
 		// Clamped because some servers send values outside the range, and a pack that trusts them
 		// draws weather harder than weather.
-		this.rainStrength = Mth.clamp(level.getRainLevel(pt), 0.0F, 1.0F);
-		this.thunderStrength = Mth.clamp(level.getThunderLevel(pt), 0.0F, 1.0F);
+		this.rainStrength = Math.clamp(level.getRainLevel(pt), 0.0F, 1.0F);
+		this.thunderStrength = Math.clamp(level.getThunderLevel(pt), 0.0F, 1.0F);
 
 		this.dimensionOrdinal = dimensionOrdinal(level);
 
@@ -647,7 +647,7 @@ public final class FrameState implements WorldState {
 		LocalPlayer player = minecraft.player;
 		Entity cameraEntity = minecraft.getCameraEntity();
 
-		this.isEyeInWater = eyeInWater(camera.getFluidInCamera(),
+		this.isEyeInWater = eyeInWater(GameRender.cameraFluid(camera),
 				player != null && player.isSpectator());
 		this.heavyFog = minecraft.gui.hud.getBossOverlay().shouldCreateWorldFog();
 		this.hideGui = minecraft.gui.hud.isHidden();
@@ -684,7 +684,7 @@ public final class FrameState implements WorldState {
 
 		this.nightVision = nightVision(player, cameraEntity, pt);
 		this.darknessLightFactor = darknessLightFactor(minecraft, player, pt);
-		this.playerMood = player == null ? 0.0F : Mth.clamp(player.getCurrentMood(), 0.0F, 1.0F);
+		this.playerMood = player == null ? 0.0F : Math.clamp(player.getCurrentMood(), 0.0F, 1.0F);
 
 		readFlags(player);
 		readStats(minecraft, player);
@@ -726,7 +726,7 @@ public final class FrameState implements WorldState {
 		}
 
 		return blindness.isInfiniteDuration() ? 1.0F
-				: Mth.clamp(blindness.getDuration() / 20.0F, 0.0F, 1.0F);
+				: Math.clamp(blindness.getDuration() / 20.0F, 0.0F, 1.0F);
 	}
 
 	/**
@@ -742,12 +742,12 @@ public final class FrameState implements WorldState {
 	private static float nightVision(LocalPlayer player, Entity cameraEntity, float pt) {
 		if (cameraEntity instanceof LivingEntity living
 				&& living.hasEffect(MobEffects.NIGHT_VISION)) {
-			return Mth.clamp(GameRenderer.nightVisionScale(living, pt), 0.0F, 1.0F);
+			return Math.clamp(GameRenderer.nightVisionScale(living, pt), 0.0F, 1.0F);
 		}
 
 		if (player != null && player.getWaterVision() > 0.0F
 				&& player.hasEffect(MobEffects.CONDUIT_POWER)) {
-			return Mth.clamp(player.getWaterVision(), 0.0F, 1.0F);
+			return Math.clamp(player.getWaterVision(), 0.0F, 1.0F);
 		}
 
 		return 0.0F;
@@ -1150,10 +1150,10 @@ public final class FrameState implements WorldState {
 	 */
 	private void readAtlas(Minecraft minecraft) {
 		try {
-			AbstractTexture atlas = minecraft.getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
-			if (atlas.getTexture() != null) {
-				this.atlasWidth = atlas.getTexture().getWidth(0);
-				this.atlasHeight = atlas.getTexture().getHeight(0);
+			GpuTexture atlas = GraphicsApi.atlasTexture(AtlasIds.BLOCKS);
+			if (atlas != null) {
+				this.atlasWidth = atlas.getWidth(0);
+				this.atlasHeight = atlas.getHeight(0);
 			}
 		} catch (RuntimeException e) {
 			// Asked for before the atlases are stitched, which is a state that fixes itself. Not

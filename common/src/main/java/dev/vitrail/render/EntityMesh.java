@@ -218,8 +218,8 @@ public final class EntityMesh {
 	 */
 	@SuppressWarnings("ReferenceEquality")
 	public static boolean movingBlock(RenderPipeline pipeline) {
-		return pipeline == RenderPipelines.SOLID_BLOCK || pipeline == RenderPipelines.CUTOUT_BLOCK
-				|| pipeline == RenderPipelines.TRANSLUCENT_BLOCK;
+		return pipeline == GamePipelines.solidBlock() || pipeline == GamePipelines.cutoutBlock()
+				|| pipeline == GamePipelines.translucentBlock();
 	}
 
 	/**

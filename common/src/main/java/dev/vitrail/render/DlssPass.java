@@ -141,7 +141,7 @@ final class DlssPass {
 			}
 
 			if (this.pipeline == null) {
-				this.pipeline = RenderPipeline.builder()
+				RenderPipeline.Builder builder = RenderPipeline.builder()
 						.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID,
 								"pipeline/" + this.fragment.getPath().replace('/', '_')))
 						.withVertexShader(VERTEX_ID)
@@ -149,11 +149,11 @@ final class DlssPass {
 						.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 						.withBindGroupLayout(GraphicsApi.samplers(SAMPLER))
 						.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-						.withColorTargetState(new ColorTargetState(Optional.empty(), this.format,
-								ColorTargetState.WRITE_ALL))
 						.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-						.withCull(false)
-						.build();
+						.withCull(false);
+				GraphicsApi.withColorTarget(builder, Optional.empty(), this.format,
+						ColorTargetState.WRITE_ALL);
+				this.pipeline = builder.build();
 			}
 
 			try {
@@ -282,7 +282,7 @@ final class DlssPass {
 			}
 
 			if (this.pipeline == null) {
-				this.pipeline = RenderPipeline.builder()
+				RenderPipeline.Builder builder = RenderPipeline.builder()
 						.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID,
 								"pipeline/" + this.fragment.getPath().replace('/', '_')))
 						.withVertexShader(VERTEX_ID)
@@ -290,11 +290,11 @@ final class DlssPass {
 						.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 						.withBindGroupLayout(GraphicsApi.samplers(this.samplers))
 						.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-						.withColorTargetState(new ColorTargetState(Optional.empty(), this.format,
-								ColorTargetState.WRITE_ALL))
 						.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-						.withCull(false)
-						.build();
+						.withCull(false);
+				GraphicsApi.withColorTarget(builder, Optional.empty(), this.format,
+						ColorTargetState.WRITE_ALL);
+				this.pipeline = builder.build();
 			}
 
 			try {
@@ -489,30 +489,38 @@ final class DlssPass {
 			GpuTextureView dlssDepth = mask == null ? depth : this.handDepth.view();
 			this.frameDepth = dlssDepth;
 
-			VkCommandBuffer commands = commandBuffer(encoder);
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				VulkanCommandEncoder.memoryBarrier(commands, stack);
-				describe(0, BUFFER_DEPTH, VALID_UNTIL_EVALUATE, dlssDepth, false);
-				describe(1, BUFFER_MOTION_VECTORS, VALID_UNTIL_EVALUATE, vectors, false);
-				describe(2, BUFFER_SCALING_INPUT, VALID_UNTIL_EVALUATE, world, false);
-				describe(3, BUFFER_SCALING_OUTPUT, VALID_UNTIL_EVALUATE, this.output.storageView(),
-						true);
-				int tags = 4;
-				if (mask != null) {
-					describe(tags++, BUFFER_BIAS_CURRENT_COLOR, VALID_UNTIL_EVALUATE, mask, false);
-				}
-
-				result = DlssUpscaling.tag(DlssUpscaling.VIEWPORT, token, tags, commands.address());
+			if (D3D12DlssInterop.active()) {
+				result = D3D12DlssInterop.upscale(encoder, token, world, dlssDepth, vectors, mask,
+						this.output.view(), renderWidth, renderHeight, outputWidth, outputHeight);
 				if (result != 0) {
-					return fail("slSetTagForFrame answered " + result);
+					return fail("DXGI D3D12 DLSS evaluate answered " + result);
 				}
+			} else {
+				VkCommandBuffer commands = commandBuffer(encoder);
+				try (MemoryStack stack = MemoryStack.stackPush()) {
+					VulkanCommandEncoder.memoryBarrier(commands, stack);
+					describe(0, BUFFER_DEPTH, VALID_UNTIL_EVALUATE, dlssDepth, false);
+					describe(1, BUFFER_MOTION_VECTORS, VALID_UNTIL_EVALUATE, vectors, false);
+					describe(2, BUFFER_SCALING_INPUT, VALID_UNTIL_EVALUATE, world, false);
+					describe(3, BUFFER_SCALING_OUTPUT, VALID_UNTIL_EVALUATE, this.output.storageView(),
+							true);
+					int tags = 4;
+					if (mask != null) {
+						describe(tags++, BUFFER_BIAS_CURRENT_COLOR, VALID_UNTIL_EVALUATE, mask, false);
+					}
 
-				result = DlssUpscaling.evaluate(token, commands.address());
-				if (result != 0) {
-					return fail("slEvaluateFeature answered " + result);
+					result = DlssUpscaling.tag(DlssUpscaling.VIEWPORT, token, tags, commands.address());
+					if (result != 0) {
+						return fail("slSetTagForFrame answered " + result);
+					}
+
+					result = DlssUpscaling.evaluate(token, commands.address());
+					if (result != 0) {
+						return fail("slEvaluateFeature answered " + result);
+					}
+
+					VulkanCommandEncoder.memoryBarrier(commands, stack);
 				}
-
-				VulkanCommandEncoder.memoryBarrier(commands, stack);
 			}
 
 			if (this.frames == 0L) {
@@ -584,14 +592,20 @@ final class DlssPass {
 				return false;
 			}
 
-			VkCommandBuffer commands = commandBuffer(encoder);
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				VulkanCommandEncoder.memoryBarrier(commands, stack);
-				describe(0, BUFFER_DEPTH, VALID_UNTIL_PRESENT, this.flippedDepth.view(), false);
-				describe(1, BUFFER_MOTION_VECTORS, VALID_UNTIL_PRESENT, this.flippedVectors.view(),
-						false);
-				describe(2, BUFFER_HUDLESS, VALID_UNTIL_PRESENT, this.hudless.view(), false);
-				result = DlssUpscaling.tag(DlssFrameGeneration.VIEWPORT, token, 3, commands.address());
+			if (D3D12DlssInterop.active()) {
+				result = D3D12DlssInterop.tagFrameGeneration(encoder, token,
+						this.flippedDepth.view(), this.flippedVectors.view(), this.hudless.view(),
+						renderWidth, renderHeight, outputWidth, outputHeight);
+			} else {
+				VkCommandBuffer commands = commandBuffer(encoder);
+				try (MemoryStack stack = MemoryStack.stackPush()) {
+					VulkanCommandEncoder.memoryBarrier(commands, stack);
+					describe(0, BUFFER_DEPTH, VALID_UNTIL_PRESENT, this.flippedDepth.view(), false);
+					describe(1, BUFFER_MOTION_VECTORS, VALID_UNTIL_PRESENT, this.flippedVectors.view(),
+							false);
+					describe(2, BUFFER_HUDLESS, VALID_UNTIL_PRESENT, this.hudless.view(), false);
+					result = DlssUpscaling.tag(DlssFrameGeneration.VIEWPORT, token, 3, commands.address());
+				}
 			}
 
 			if (result != 0) {
@@ -613,6 +627,7 @@ final class DlssPass {
 
 	/** Frees every image this pass holds. */
 	void release() {
+		D3D12DlssInterop.releaseTextures();
 		for (TargetSurface surface : new TargetSurface[] {this.output, this.flippedDepth,
 				this.flippedVectors, this.hudless, this.handDepth, this.handMask,
 				this.interfaceAlpha}) {
@@ -666,13 +681,18 @@ final class DlssPass {
 					new GpuTextureView[] {picture, this.hudless.view(), depth,
 							handless == null ? depth : handless});
 
-			VkCommandBuffer commands = commandBuffer(encoder);
 			int result;
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				VulkanCommandEncoder.memoryBarrier(commands, stack);
-				describe(0, BUFFER_UI_ALPHA, VALID_UNTIL_PRESENT, this.interfaceAlpha.view(), false);
-				result = DlssUpscaling.tag(DlssFrameGeneration.VIEWPORT, this.generationToken, 1,
-						commands.address());
+			if (D3D12DlssInterop.active()) {
+				result = D3D12DlssInterop.tagInterface(encoder, this.generationToken,
+						this.interfaceAlpha.view(), this.hudless.width(), this.hudless.height());
+			} else {
+				VkCommandBuffer commands = commandBuffer(encoder);
+				try (MemoryStack stack = MemoryStack.stackPush()) {
+					VulkanCommandEncoder.memoryBarrier(commands, stack);
+					describe(0, BUFFER_UI_ALPHA, VALID_UNTIL_PRESENT, this.interfaceAlpha.view(), false);
+					result = DlssUpscaling.tag(DlssFrameGeneration.VIEWPORT, this.generationToken, 1,
+							commands.address());
+				}
 			}
 
 			if (result != 0) {
@@ -688,7 +708,8 @@ final class DlssPass {
 
 	private static void drawWith(CommandEncoder encoder, GpuBuffer quad, RenderPipeline pipeline,
 			GpuTextureView into, String[] names, GpuTextureView[] views) {
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, into, Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
+				Optional.empty())) {
 			GraphicsApi.setPipeline(pass, pipeline);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setVertexBuffer(0, quad.slice());
@@ -737,7 +758,8 @@ final class DlssPass {
 	private static void drawHand(CommandEncoder encoder, GpuBuffer quad, RenderPipeline pipeline,
 			GpuTextureView depth, GpuTextureView handless, GpuTextureView vectors,
 			GpuTextureView into) {
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, into, Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
+				Optional.empty())) {
 			GraphicsApi.setPipeline(pass, pipeline);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setVertexBuffer(0, quad.slice());
@@ -837,7 +859,8 @@ final class DlssPass {
 
 	private static void draw(CommandEncoder encoder, GpuBuffer quad, RenderPipeline pipeline,
 			GpuTextureView from, GpuTextureView into) {
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, into, Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
+				Optional.empty())) {
 			GraphicsApi.setPipeline(pass, pipeline);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setVertexBuffer(0, quad.slice());

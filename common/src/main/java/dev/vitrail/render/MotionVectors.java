@@ -348,8 +348,8 @@ final class MotionVectors {
 					.putFloat(handless == null ? 0.0F : 1.0F);
 		}
 
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, this.vectors.view(),
-				Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL,
+				this.vectors.view(), Optional.empty())) {
 			GraphicsApi.setPipeline(pass, compiled);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setUniform(UNIFORM_BLOCK, this.block.currentBuffer());
@@ -479,7 +479,7 @@ final class MotionVectors {
 	}
 
 	private static RenderPipeline build() {
-		return RenderPipeline.builder()
+		return GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID,
 						"pipeline/motion_vectors"))
 				.withVertexShader(VERTEX_ID)
@@ -487,10 +487,8 @@ final class MotionVectors {
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.blockAndSamplers(UNIFORM_BLOCK, SCENE, HANDLESS))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(Optional.empty(), FORMAT,
-						ColorTargetState.WRITE_ALL))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), FORMAT, ColorTargetState.WRITE_ALL)
 				.build();
 	}
 }

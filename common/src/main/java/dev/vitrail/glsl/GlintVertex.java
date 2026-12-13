@@ -71,9 +71,26 @@ public final class GlintVertex {
 	 *                    the body, by name and with the type the pack gave them
 	 */
 	public static List<String> prologue(Set<String> used, Map<String, String> synthesized) {
+		return prologue(ATTRIBUTES, used, synthesized);
+	}
+
+	/**
+	 * The head of a glint vertex stage for the elements the bound format actually carries, in the
+	 * format's own order: {@link #ATTRIBUTES} for standalone glint passes ({@code POSITION_TEX}), or
+	 * {@link EntityVertex#ATTRIBUTES} when replaying the glint overlay over a Minecraft 26.4
+	 * merged-glint item or entity mesh.
+	 *
+	 * @param bound       the elements of the format this piece's pipeline binds, in order
+	 * @param used        every name the rewritten body mentions, so that nothing is declared for a
+	 *                    pack that never asks
+	 * @param synthesized the vertex inputs the pack declared for itself and that were taken out of
+	 *                    the body, by name and with the type the pack gave them
+	 */
+	public static List<String> prologue(List<String> bound, Set<String> used,
+			Map<String, String> synthesized) {
 		List<String> lines = new ArrayList<>();
 
-		for (String attribute : ATTRIBUTES) {
+		for (String attribute : bound) {
 			lines.add("in " + VertexPrologue.elementType(attribute) + " " + attribute + ";");
 		}
 

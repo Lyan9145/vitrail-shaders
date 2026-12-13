@@ -945,7 +945,8 @@ final class PackDepth {
 
 		// Loaded rather than cleared: the draw covers the image whole, so a clear would be one more
 		// write of the same texels.
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, into.view(), Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into.view(),
+				Optional.empty())) {
 			GraphicsApi.setPipeline(pass, compiled);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setVertexBuffer(0, quad.slice());
@@ -976,7 +977,7 @@ final class PackDepth {
 			return fill(encoder, device, quad, pure, this.distantScene);
 		}
 
-		try (RenderPass pass = encoder.createRenderPass(() -> DISTANT_LABEL,
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> DISTANT_LABEL,
 				this.distantScene.view(), Optional.empty())) {
 			GraphicsApi.setPipeline(pass, compiled);
 			RenderSystem.bindDefaultUniforms(pass);
@@ -1044,7 +1045,7 @@ final class PackDepth {
 	}
 
 	private static RenderPipeline buildDistant() {
-		return RenderPipeline.builder()
+		return GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(
 						Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "pipeline/distant_window"))
 				.withVertexShader(VERTEX_ID)
@@ -1052,25 +1053,21 @@ final class PackDepth {
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.samplers(BLENDED, CARRIED, PURE))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(Optional.empty(), FORMAT,
-						ColorTargetState.WRITE_ALL))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), FORMAT, ColorTargetState.WRITE_ALL)
 				.build();
 	}
 
 	private static RenderPipeline build() {
-		return RenderPipeline.builder()
+		return GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "pipeline/depth_window"))
 				.withVertexShader(VERTEX_ID)
 				.withFragmentShader(FRAGMENT_ID)
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.samplers(SAMPLER))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(Optional.empty(), FORMAT,
-						ColorTargetState.WRITE_ALL))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), FORMAT, ColorTargetState.WRITE_ALL)
 				.build();
 	}
 

@@ -1,5 +1,6 @@
 package dev.vitrail.screen;
 
+import dev.vitrail.render.GraphicsApi;
 import dev.vitrail.render.PackChain;
 import dev.vitrail.ScreenText;
 import dev.vitrail.Vitrail;
@@ -205,7 +206,7 @@ public final class CompileCard {
 			return;
 		}
 
-		graphics.blit(RenderPipelines.GUI_TEXTURED, COMPILE_ICON, ICON_MARGIN, ICON_MARGIN,
+		graphics.blit(GraphicsApi.guiTexturedPipeline(), COMPILE_ICON, ICON_MARGIN, ICON_MARGIN,
 				0.0F, 0.0F, ICON_EDGE, ICON_EDGE, ICON_TEXTURE, ICON_TEXTURE, ICON_TEXTURE,
 				ICON_TEXTURE, ARGB.colorFromFloat(alpha, 1.0F, 1.0F, 1.0F));
 	}

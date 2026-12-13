@@ -127,9 +127,9 @@ public final class ParticleDraw extends FamilyDraw {
 	private static final Map<Boolean, Element> ELEMENTS = new LinkedHashMap<>();
 
 	static {
-		ELEMENTS.put(false, new Element(RenderPipelines.OPAQUE_PARTICLE, "particles",
+		ELEMENTS.put(false, new Element(GamePipelines.opaqueParticle(), "particles",
 				"gbuffers_particles", false));
-		ELEMENTS.put(true, new Element(RenderPipelines.TRANSLUCENT_PARTICLE, "particles_translucent",
+		ELEMENTS.put(true, new Element(GamePipelines.translucentParticle(), "particles_translucent",
 				"gbuffers_particles_translucent", true));
 	}
 

@@ -1352,16 +1352,22 @@ public final class PackProgram {
 	 *                  its pipeline carries no state for
 	 */
 	public record GeometryElement(String element, String program, AlphaTest alphaTest,
-			VertexInputs inputs, List<String> bound, boolean coverage) {
+			VertexInputs inputs, List<String> bound, boolean coverage, boolean gameTextureMatrix) {
 
 		public GeometryElement {
 			bound = List.copyOf(bound);
 		}
 
+		/** A piece whose {@code gl_TextureMatrix[0]} reads the draw's per-draw texture matrix. */
+		public GeometryElement(String element, String program, AlphaTest alphaTest,
+				VertexInputs inputs, List<String> bound, boolean coverage) {
+			this(element, program, alphaTest, inputs, bound, coverage, true);
+		}
+
 		/** A piece whose contract stands for one format, which is every family here but the text. */
 		public GeometryElement(String element, String program, AlphaTest alphaTest,
 				VertexInputs inputs, boolean coverage) {
-			this(element, program, alphaTest, inputs, inputs.elements(), coverage);
+			this(element, program, alphaTest, inputs, inputs.elements(), coverage, true);
 		}
 	}
 
@@ -1480,11 +1486,13 @@ public final class PackProgram {
 			// declares a texture coordinate the background's buffer has not got.
 			VertexInputs inputs = element.inputs();
 			String key = path + "|" + alphaTest + "|" + LegacyGlsl.drawsEntities(element.program())
-					+ "|" + LegacyGlsl.bindsGameTransforms(element.program()) + "|" + inputs
+					+ "|" + LegacyGlsl.bindsGameTransforms(element.program())
+					+ "|" + element.gameTextureMatrix() + "|" + inputs
 					+ "|" + String.join(",", element.bound()) + "|" + element.coverage();
 			translated.computeIfAbsent(key, _ -> bind(source.packName(), path,
 					ProgramTranslator.translate(units, inputs, element.bound(), alphaTest,
-							element.coverage(), element.program(), textures.volumes()),
+							element.coverage(), element.program(), textures.volumes(),
+							element.gameTextureMatrix()),
 					targets, alphaTest, textures));
 			loaded.put(element.element(), translated.get(key));
 		}

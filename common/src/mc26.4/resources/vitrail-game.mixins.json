@@ -1,0 +1,33 @@
+{
+	"required": true,
+	"minVersion": "0.8.5",
+	"package": "dev.vitrail.mixin.game",
+	"compatibilityLevel": "JAVA_21",
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"client": [
+		"DXGIFactory5Accessor",
+		"FirstPersonHandsAndItemsRendererMixin",
+		"GameRendererHandMixin",
+		"GameRendererHud3DAccessor",
+		"GameRendererTransparencyMixin",
+		"LevelRendererFeaturesMixin",
+		"LevelRendererMainPassMixin",
+		"PipelineBuilderMixin",
+		"PipelineCacheAccessor",
+		"RenderPassLayoutSubpassMixin",
+		"RenderSystemAccessor",
+		"RenderSystemMixin",
+		"SkyRendererMixin",
+		"SPIRVModuleMixin",
+		"StreamlineBackendMixin",
+		"StreamlineD3D12SurfaceMixin",
+		"StreamlineFrameMixin",
+		"StreamlineInstanceMixin",
+		"StreamlineSurfaceMixin",
+		"TextureManagerEntryAccessor",
+		"VulkanCommandEncoderSubmissionAccessor",
+		"VulkanRenderPipelineAccessor"
+	]
+}

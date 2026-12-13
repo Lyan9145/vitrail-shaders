@@ -208,23 +208,18 @@ public final class GeometryHold {
 			return NO_HOLD;
 		}
 
-		List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> listed =
-				descriptor.colorAttachments();
-		if (listed.size() != colours.length) {
+		GpuTexture[] listed = GraphicsApi.colorTextures(descriptor);
+		if (listed.length != colours.length) {
 			return COUNT_DIFFERS;
 		}
 
 		for (int index = 0; index < colours.length; index++) {
-			RenderPassDescriptor.Attachment<Optional<Vector4fc>> attachment = listed.get(index);
-			GpuTexture texture = texture(attachment);
-			if (texture != colours[index]) {
+			if (listed[index] != colours[index]) {
 				return index;
 			}
 		}
 
-		GpuTexture nextDepth = descriptor.depthAttachment() == null
-				? null
-				: descriptor.depthAttachment().textureView().texture();
+		GpuTexture nextDepth = GraphicsApi.depthTexture(descriptor);
 		if (nextDepth != depth) {
 			return DEPTH_DIFFERS;
 		}
@@ -257,16 +252,8 @@ public final class GeometryHold {
 	}
 
 	private static void remember(RenderPassDescriptor descriptor) {
-		List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> listed =
-				descriptor.colorAttachments();
-		colours = new GpuTexture[listed.size()];
-		for (int index = 0; index < listed.size(); index++) {
-			colours[index] = texture(listed.get(index));
-		}
-
-		depth = descriptor.depthAttachment() == null
-				? null
-				: descriptor.depthAttachment().textureView().texture();
+		colours = GraphicsApi.colorTextures(descriptor);
+		depth = GraphicsApi.depthTexture(descriptor);
 		RenderPass.RenderArea area = GraphicsApi.renderArea(descriptor);
 		if (area == null) {
 			areaX = 0;
@@ -279,17 +266,6 @@ public final class GeometryHold {
 			areaW = area.width();
 			areaH = area.height();
 		}
-	}
-
-	private static GpuTexture texture(
-			RenderPassDescriptor.Attachment<Optional<Vector4fc>> attachment) {
-		if (attachment == null) {
-			return null;
-		}
-
-		GpuTextureView view = attachment.textureView();
-
-		return view == null ? null : view.texture();
 	}
 
 	/**
@@ -314,24 +290,6 @@ public final class GeometryHold {
 	}
 
 	private static boolean clears(RenderPassDescriptor descriptor) {
-		for (RenderPassDescriptor.Attachment<Optional<Vector4fc>> attachment
-				: descriptor.colorAttachments()) {
-			if (attachment != null && present(attachment.clearValue())) {
-				return true;
-			}
-		}
-
-		RenderPassDescriptor.Attachment<OptionalDouble> depthAttachment =
-				descriptor.depthAttachment();
-
-		return depthAttachment != null && present(depthAttachment.clearValue());
-	}
-
-	private static boolean present(Object clear) {
-		return switch (clear) {
-			case Optional<?> colour -> colour.isPresent();
-			case OptionalDouble depth -> depth.isPresent();
-			case null, default -> false;
-		};
+		return GraphicsApi.clears(descriptor);
 	}
 }

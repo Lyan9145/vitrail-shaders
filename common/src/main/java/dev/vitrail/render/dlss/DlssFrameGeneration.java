@@ -1,5 +1,6 @@
 package dev.vitrail.render.dlss;
 
+import dev.vitrail.render.GraphicsApi;
 import dev.vitrail.Vitrail;
 
 import java.lang.foreign.Arena;
@@ -7,8 +8,6 @@ import java.lang.foreign.MemorySegment;
 import java.util.Locale;
 
 import net.minecraft.client.Minecraft;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.glfw.GLFWVidMode;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
@@ -396,22 +395,7 @@ public final class DlssFrameGeneration {
 
 	/** The refresh rate of the monitor the game is on, or of the primary one in a window. */
 	private static int displayRefresh() {
-		try {
-			long window = Minecraft.getInstance().getWindow().handle();
-			long monitor = GLFW.glfwGetWindowMonitor(window);
-			if (monitor == 0L) {
-				monitor = GLFW.glfwGetPrimaryMonitor();
-			}
-
-			GLFWVidMode mode = monitor == 0L ? null : GLFW.glfwGetVideoMode(monitor);
-			if (mode != null && mode.refreshRate() > 0) {
-				return mode.refreshRate();
-			}
-		} catch (RuntimeException e) {
-			// Answered below.
-		}
-
-		return 60;
+		return GraphicsApi.displayRefreshRate();
 	}
 
 	/**

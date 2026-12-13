@@ -11,7 +11,6 @@ import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
 
 /**
  * The same setting, walked through by dragging, for the names a pack lists in {@code sliders=}. This
@@ -123,7 +122,7 @@ public final class SliderWidget extends ValueWidget {
 	 */
 	private void drag(int mouseX) {
 		ScreenRectangle at = bounds();
-		float across = Mth.clamp(
+		float across = Math.clamp(
 				(float) (mouseX - (at.position().x() + 4)) / (at.width() - 8), 0.0F, 1.0F);
 		int wanted = Math.min(this.option.size() - 1, (int) (across * this.option.size()));
 
@@ -197,7 +196,7 @@ public final class SliderWidget extends ValueWidget {
 		}
 
 		if (this.dragging && this.usedKeyboard && (event.isLeft() || event.isRight())) {
-			this.index = Mth.clamp(this.index + (event.isLeft() ? -1 : 1), 0, steps());
+			this.index = Math.clamp(this.index + (event.isLeft() ? -1 : 1), 0, steps());
 			updateLabels();
 
 			return true;

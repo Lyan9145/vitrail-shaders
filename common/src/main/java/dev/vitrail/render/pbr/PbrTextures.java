@@ -1,6 +1,6 @@
 package dev.vitrail.render.pbr;
 
-import dev.vitrail.mixin.access.TextureManagerAccessor;
+import dev.vitrail.render.GraphicsApi;
 import dev.vitrail.Vitrail;
 
 import com.mojang.blaze3d.GpuDeviceLossException;
@@ -11,8 +11,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -140,12 +138,10 @@ public final class PbrTextures {
 			return;
 		}
 
-		Map<Identifier, AbstractTexture> loaded =
-				((TextureManagerAccessor) minecraft.getTextureManager()).vitrail$byPath();
 		ResourceManager resources = minecraft.getResourceManager();
 
 		for (GpuTexture wanted : WANTED) {
-			BY_TEXTURE.put(wanted, read(wanted, loaded, resources));
+			BY_TEXTURE.put(wanted, read(wanted, resources));
 		}
 
 		WANTED.clear();
@@ -166,9 +162,8 @@ public final class PbrTextures {
 	 * What one image of the game has beside it, or {@link #NOTHING} where it has neither map, where
 	 * the game did not load it from a resource, or where reading it failed.
 	 */
-	private static Maps read(GpuTexture wanted, Map<Identifier, AbstractTexture> loaded,
-			ResourceManager resources) {
-		Identifier name = named(wanted, loaded);
+	private static Maps read(GpuTexture wanted, ResourceManager resources) {
+		Identifier name = GraphicsApi.simpleTextureId(wanted);
 		if (name == null) {
 			return NOTHING;
 		}
@@ -207,47 +202,6 @@ public final class PbrTextures {
 		Vitrail.logger().info("The resource pack answers {} for {}", built.answered(), name);
 
 		return built;
-	}
-
-	/**
-	 * The name the game loaded an image under, or null where no texture of its own carries it.
-	 * <p>
-	 * Only a {@link SimpleTexture} is answered for, which is where Iris draws the same line: its
-	 * registry holds this class and the atlas one and nothing else, so an image the game builds
-	 * rather than reads - the light map, the overlay, a skin that came down over HTTP - has no map
-	 * beside it on either side. The test is not written the same way and the difference is worth the
-	 * sentence: Iris looks the loader up by the EXACT class ({@code texture.getClass()} into a map
-	 * at {@code pbr/texture/PBRTextureManager.java:129} and
-	 * {@code pbr/loader/PBRTextureLoaderRegistry.java:27-28}), where this takes subclasses too. On
-	 * 26.2 the two answer the same for everything the game ships, {@code SimpleTexture} having no
-	 * subclass in it, so what the difference decides today is nothing.
-	 * <p>
-	 * The name is the texture's own resource identifier rather than the key it is registered under,
-	 * which is the one Iris reads too ({@code pbr/loader/SimplePBRLoader.java:20}): the two differ
-	 * wherever the game loads one file into a slot named after something else.
-	 */
-	private static Identifier named(GpuTexture wanted, Map<Identifier, AbstractTexture> loaded) {
-		for (AbstractTexture texture : loaded.values()) {
-			if (texture instanceof SimpleTexture simple && holds(simple, wanted)) {
-				return simple.resourceId();
-			}
-		}
-
-		return null;
-	}
-
-	/**
-	 * Whether a texture of the game's is the image wanted. Identity and never contents, and caught
-	 * rather than tested: a texture registered for the next reload holds no image until that reload
-	 * applies one, and the getter answers that with a throw.
-	 */
-	@SuppressWarnings("ReferenceEquality")
-	private static boolean holds(AbstractTexture texture, GpuTexture wanted) {
-		try {
-			return texture.getTexture() == wanted;
-		} catch (IllegalStateException absent) {
-			return false;
-		}
 	}
 
 	/**
@@ -299,7 +253,7 @@ public final class PbrTextures {
 			// leave an image nothing can ever close.
 			into.textures.put(map, texture);
 			into.views.put(map, device.createTextureView(texture));
-			device.createCommandEncoder().writeToTexture(texture, image);
+			GraphicsApi.writeToTexture(device.createCommandEncoder(), texture, image);
 		} finally {
 			image.close();
 		}

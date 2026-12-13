@@ -292,4 +292,8 @@ public final class GameRender {
 	public static boolean weatherApart() {
 		return Minecraft.getInstance().gameRenderer.useImprovedTransparency();
 	}
+
+	/** No separate 3D HUD depth target on 26.3. */
+	public static void resizeHud3D(int width, int height) {
+	}
 }

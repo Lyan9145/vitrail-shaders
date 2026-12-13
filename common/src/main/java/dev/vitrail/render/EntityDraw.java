@@ -219,6 +219,9 @@ public final class EntityDraw extends FamilyDraw {
 	/** What the game binds its own entity image under, and what a pack reads as {@code gtexture}. */
 	private static final String TEXTURE = "Sampler0";
 
+	/** What Minecraft 26.4 binds the enchantment glint sheet under on merged-glint render types. */
+	private static final String GLINT_TEXTURE = "GlintSampler";
+
 	/**
 	 * One piece of the game's entity geometry: which pipeline it is drawn with, which program of the
 	 * pack answers for it, and what it discards at.
@@ -261,11 +264,11 @@ public final class EntityDraw extends FamilyDraw {
 	 *                      ({@code :38,40} for {@code gbuffers_entities} alone)
 	 */
 	record Element(RenderPipeline pipeline, String element, String program, AlphaTest alphaTest,
-			RenderStage stage, boolean afterDeferred, boolean fullbright) {
+			RenderStage stage, boolean afterDeferred, boolean fullbright, boolean entityGlint) {
 
 		/** A piece of the mob half, which is every row of the table above. */
 		Element(RenderPipeline pipeline, String element, String program, AlphaTest alphaTest) {
-			this(pipeline, element, program, alphaTest, RenderStage.NONE, false, false);
+			this(pipeline, element, program, alphaTest, RenderStage.NONE, false, false, false);
 		}
 
 		/**
@@ -274,7 +277,12 @@ public final class EntityDraw extends FamilyDraw {
 		 */
 		Element(RenderPipeline pipeline, String element, String program, AlphaTest alphaTest,
 				RenderStage stage, boolean afterDeferred) {
-			this(pipeline, element, program, alphaTest, stage, afterDeferred, false);
+			this(pipeline, element, program, alphaTest, stage, afterDeferred, false, false);
+		}
+
+		Element(RenderPipeline pipeline, String element, String program, AlphaTest alphaTest,
+				RenderStage stage, boolean afterDeferred, boolean fullbright) {
+			this(pipeline, element, program, alphaTest, stage, afterDeferred, fullbright, false);
 		}
 
 		/**
@@ -307,7 +315,20 @@ public final class EntityDraw extends FamilyDraw {
 		 */
 		@SuppressWarnings("ReferenceEquality")
 		boolean glint() {
-			return this.pipeline == RenderPipelines.GLINT;
+			return this.pipeline == GamePipelines.glint();
+		}
+
+		/**
+		 * Whether this piece is one of Minecraft 26.4's merged-glint item or entity pipelines,
+		 * where {@code DynamicTransforms.TextureMat} carries the glint animation matrix for
+		 * {@code GlintSampler} rather than a transform for {@code UV0}.
+		 */
+		@SuppressWarnings("ReferenceEquality")
+		boolean mergedGlint() {
+			return this.pipeline == GamePipelines.entitySolidGlint()
+					|| this.pipeline == GamePipelines.armorCutoutNoCullGlint()
+					|| this.pipeline == GamePipelines.itemCutoutGlint()
+					|| this.pipeline == GamePipelines.itemTranslucentGlint();
 		}
 
 		/**
@@ -317,7 +338,7 @@ public final class EntityDraw extends FamilyDraw {
 		 */
 		@SuppressWarnings("ReferenceEquality")
 		boolean crumbling() {
-			return this.pipeline == RenderPipelines.CRUMBLING;
+			return this.pipeline == GamePipelines.crumbling();
 		}
 
 		/** Whether this piece is a falling block or a block carried by a piston. */
@@ -332,9 +353,9 @@ public final class EntityDraw extends FamilyDraw {
 		 */
 		@SuppressWarnings("ReferenceEquality")
 		boolean lines() {
-			return this.pipeline == RenderPipelines.LINES
-					|| this.pipeline == RenderPipelines.LINES_TRANSLUCENT
-					|| this.pipeline == RenderPipelines.SECONDARY_BLOCK_OUTLINE;
+			return this.pipeline == GamePipelines.lines()
+					|| this.pipeline == GamePipelines.linesTranslucent()
+					|| this.pipeline == GamePipelines.secondaryBlockOutline();
 		}
 
 		/**
@@ -383,6 +404,10 @@ public final class EntityDraw extends FamilyDraw {
 		 * at all.
 		 */
 		VertexFormat format() {
+			if (this.entityGlint) {
+				return EntityMesh.format();
+			}
+
 			if (glint()) {
 				return DefaultVertexFormat.POSITION_TEX;
 			}
@@ -409,7 +434,7 @@ public final class EntityDraw extends FamilyDraw {
 		 * piece has to say which of them its pipeline binds.
 		 */
 		List<String> bound() {
-			return text()
+			return (text() || glint())
 					? format().getElements().stream().map(VertexFormatElement::name).toList()
 					: inputs().elements();
 		}
@@ -583,7 +608,7 @@ public final class EntityDraw extends FamilyDraw {
 		/** What the pack has to be read for to serve this piece, in terms the translation knows. */
 		private PackProgram.GeometryElement asked() {
 			return new PackProgram.GeometryElement(this.element, this.program, this.alphaTest,
-					inputs(), bound(), covers());
+					inputs(), bound(), covers(), !mergedGlint());
 		}
 
 		/**
@@ -735,14 +760,14 @@ public final class EntityDraw extends FamilyDraw {
 
 	private static Map<RenderPipeline, VertexFormat> textFormats() {
 		Map<RenderPipeline, VertexFormat> formats = new HashMap<>();
-		formats.put(RenderPipelines.TEXT, DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
-		formats.put(RenderPipelines.TEXT_GRAYSCALE, DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
-		formats.put(RenderPipelines.TEXT_POLYGON_OFFSET,
+		formats.put(GamePipelines.text(), DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
+		formats.put(GamePipelines.textGrayscale(), DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
+		formats.put(GamePipelines.textPolygonOffset(),
 				DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
-		formats.put(RenderPipelines.TEXT_GRAYSCALE_POLYGON_OFFSET,
+		formats.put(GamePipelines.textGrayscalePolygonOffset(),
 				DefaultVertexFormat.POSITION_TEX_LIGHTMAP_COLOR);
-		formats.put(RenderPipelines.TEXT_SEE_THROUGH, DefaultVertexFormat.POSITION_TEX_COLOR);
-		formats.put(RenderPipelines.TEXT_GRAYSCALE_SEE_THROUGH, DefaultVertexFormat.POSITION_TEX_COLOR);
+		formats.put(GamePipelines.textSeeThrough(), DefaultVertexFormat.POSITION_TEX_COLOR);
+		formats.put(GamePipelines.textGrayscaleSeeThrough(), DefaultVertexFormat.POSITION_TEX_COLOR);
 
 		RenderPipeline background = GamePipelines.textBackground();
 		if (background != null) {
@@ -776,9 +801,9 @@ public final class EntityDraw extends FamilyDraw {
 	 * for the hand's rows here too.
 	 */
 	private static final Set<RenderPipeline> TEXT_INTENSITY = Set.of(
-			RenderPipelines.TEXT_GRAYSCALE,
-			RenderPipelines.TEXT_GRAYSCALE_POLYGON_OFFSET,
-			RenderPipelines.TEXT_GRAYSCALE_SEE_THROUGH);
+			GamePipelines.textGrayscale(),
+			GamePipelines.textGrayscalePolygonOffset(),
+			GamePipelines.textGrayscaleSeeThrough());
 
 	/**
 	 * The pipelines Iris assigns a program to OUTRIGHT rather than through one of the three
@@ -821,9 +846,9 @@ public final class EntityDraw extends FamilyDraw {
 	 * rows are not pinned on either game.
 	 */
 	private static final Set<RenderPipeline> PINNED = Stream.of(
-			RenderPipelines.END_CRYSTAL_BEAM,
-			RenderPipelines.ENTITY_CUTOUT_Z_OFFSET,
-			RenderPipelines.ENERGY_SWIRL,
+			GamePipelines.endCrystalBeam(),
+			GamePipelines.entityCutoutZOffset(),
+			GamePipelines.energySwirl(),
 			GamePipelines.textBackground(),
 			GamePipelines.textBackgroundSeeThrough())
 			.filter(Objects::nonNull)
@@ -904,77 +929,47 @@ public final class EntityDraw extends FamilyDraw {
 	private static final Map<RenderPipeline, Element> ELEMENTS = new LinkedHashMap<>();
 
 	static {
-		put(new Element(RenderPipelines.ENTITY_SOLID, "solid", ENTITIES, AlphaTest.OFF));
-		put(new Element(RenderPipelines.ENTITY_SOLID_Z_OFFSET_FORWARD, "solid_offset", ENTITIES,
-				AlphaTest.OFF));
-		put(new Element(RenderPipelines.ENTITY_CUTOUT, "cutout", ENTITIES, CUTOUT));
-		put(new Element(RenderPipelines.ENTITY_CUTOUT_CULL, "cutout_cull", ENTITIES, CUTOUT));
-		put(new Element(RenderPipelines.ENTITY_CUTOUT_Z_OFFSET, "cutout_offset", ENTITIES, CUTOUT));
-		put(new Element(RenderPipelines.ENTITY_CUTOUT_DISSOLVE, "cutout_dissolve", ENTITIES, CUTOUT));
-		put(new Element(RenderPipelines.ARMOR_CUTOUT_NO_CULL, "armor", ENTITIES, CUTOUT));
-		put(new Element(RenderPipelines.ARMOR_DECAL_CUTOUT_NO_CULL, "armor_decal", ENTITIES, CUTOUT));
-		put(new Element(RenderPipelines.END_CRYSTAL_BEAM, "crystal_beam", ENTITIES, CUTOUT));
-		put(new Element(RenderPipelines.ITEM_CUTOUT, "item", ENTITIES, CUTOUT));
+		put(new Element(GamePipelines.entitySolid(), "solid", ENTITIES, AlphaTest.OFF));
+		putOptional(GamePipelines.entitySolidGlint(), "solid_glint", ENTITIES, AlphaTest.OFF);
+		putOptional(GamePipelines.entitySolidZOffsetForward(), "solid_offset", ENTITIES,
+				AlphaTest.OFF);
+		put(new Element(GamePipelines.entityCutout(), "cutout", ENTITIES, CUTOUT));
+		put(new Element(GamePipelines.entityCutoutCull(), "cutout_cull", ENTITIES, CUTOUT));
+		putOptional(GamePipelines.entityCutoutZOffset(), "cutout_offset", ENTITIES, CUTOUT);
+		put(new Element(GamePipelines.entityCutoutDissolve(), "cutout_dissolve", ENTITIES, CUTOUT));
+		put(new Element(GamePipelines.armorCutoutNoCull(), "armor", ENTITIES, CUTOUT));
+		putOptional(GamePipelines.armorCutoutNoCullGlint(), "armor_glint", ENTITIES, CUTOUT);
+		put(new Element(GamePipelines.armorDecalCutoutNoCull(), "armor_decal", ENTITIES, CUTOUT));
+		put(new Element(GamePipelines.endCrystalBeam(), "crystal_beam", ENTITIES, CUTOUT));
+		put(new Element(GamePipelines.itemCutout(), "item", ENTITIES, CUTOUT));
+		putOptional(GamePipelines.itemCutoutGlint(), "item_glint", ENTITIES, CUTOUT);
 
-		// The blending run. All of them but the swirl reach Iris through getTranslucent, which is one
-		// function and not seven rows: pipeline/IrisPipelines.java:35,36,38,39,55,56,83. The swirl is
-		// the exception and the comment on its own row says what it is pinned to instead.
-		put(new Element(RenderPipelines.ENTITY_TRANSLUCENT, "translucent", ENTITIES_TRANSLUCENT,
+		put(new Element(GamePipelines.entityTranslucent(), "translucent", ENTITIES_TRANSLUCENT,
 				CUTOUT));
-		put(new Element(RenderPipelines.ENTITY_TRANSLUCENT_CULL, "translucent_cull",
+		put(new Element(GamePipelines.entityTranslucentCull(), "translucent_cull",
 				ENTITIES_TRANSLUCENT, CUTOUT));
-		// The cracks over a wolf's armour, which 26.3 renamed after that one caller and left the same
-		// pipeline under the same location; GamePipelines names it on each game.
 		put(new Element(GamePipelines.armorTranslucent(), "armor_translucent", ENTITIES_TRANSLUCENT,
 				CUTOUT));
-		put(new Element(RenderPipelines.ITEM_TRANSLUCENT, "item_translucent", ENTITIES_TRANSLUCENT,
+		put(new Element(GamePipelines.itemTranslucent(), "item_translucent", ENTITIES_TRANSLUCENT,
 				CUTOUT));
-		put(new Element(RenderPipelines.BANNER_PATTERN, "banner", ENTITIES_TRANSLUCENT, CUTOUT));
-		// The dark oval a mob is given on the ground, the game's own entity_shadow render type. Named
-		// for what it is rather than after that type: this class already draws into a shadow map, and
-		// an element called shadow would read as a piece of it in the log and in the identifier.
-		put(new Element(RenderPipelines.ENTITY_SHADOW, "ground_shadow", ENTITIES_TRANSLUCENT, CUTOUT));
-		// The wind a breeze throws, an ordinary row of this run: Iris sends it through the same
-		// getTranslucent as the six above (pipeline/IrisPipelines.java:56).
-		put(new Element(RenderPipelines.BREEZE_WIND, "breeze_wind", ENTITIES_TRANSLUCENT, CUTOUT));
-		// The swirl over a charged creeper or an armoured wither, and THE ONE ROW OF THIS TABLE THAT
-		// BLENDS AND ASKS FOR THE WRITING HALF'S PROGRAM. Iris pins it to ENTITIES_CUTOUT, which is
-		// ProgramId.Entities, rather than sending it through getTranslucent like its neighbours
-		// (pipeline/IrisPipelines.java:60), so the name is the opaque one while the pass is the
-		// blending one. Nothing here has to be told that twice: the side is read off the pipeline,
-		// which blends, and the name is what the row says.
-		put(new Element(RenderPipelines.ENERGY_SWIRL, "energy_swirl", ENTITIES, CUTOUT));
+		putOptional(GamePipelines.itemTranslucentGlint(), "item_translucent_glint",
+				ENTITIES_TRANSLUCENT, CUTOUT);
+		put(new Element(GamePipelines.bannerPattern(), "banner", ENTITIES_TRANSLUCENT, CUTOUT));
+		put(new Element(GamePipelines.entityShadow(), "ground_shadow", ENTITIES_TRANSLUCENT, CUTOUT));
+		put(new Element(GamePipelines.breezeWind(), "breeze_wind", ENTITIES_TRANSLUCENT, CUTOUT));
+		put(new Element(GamePipelines.energySwirl(), "energy_swirl", ENTITIES, CUTOUT));
 
-		// The text, still in the blending run and drawn among the game's translucent features with
-		// the six above it: the see-through name plates, the name plates and the texts are the
-		// third, fourth and fifth of the six phases executeTranslucent walks
-		// (feature/FeatureRenderDispatcher.java:213-215), which is the window this half is served
-		// in. Iris routes the whole family to ProgramId.EntitiesTrans through getText and
-		// getTextIntensity (pipeline/IrisPipelines.java:72-78 into
-		// pipeline/programs/ShaderKey.java:62-63), which is the name this run already asks for, so a
-		// glyph is drawn by whichever file serves a mob's translucent half. Every row carries the
-		// tenth those keys carry.
-		//
-		// THREE grayscale rows where Iris's table has two intensity pipelines: 26.2 renamed the word
-		// and added TEXT_GRAYSCALE_POLYGON_OFFSET, which Iris has no entry for at all, and it is
-		// served like the offset row beside it for the reason TEXT_POLYGON_OFFSET is served like TEXT.
-		put(new Element(RenderPipelines.TEXT, "text", ENTITIES_TRANSLUCENT, CUTOUT));
-		put(new Element(RenderPipelines.TEXT_GRAYSCALE, "text_grayscale", ENTITIES_TRANSLUCENT,
+		put(new Element(GamePipelines.text(), "text", ENTITIES_TRANSLUCENT, CUTOUT));
+		put(new Element(GamePipelines.textGrayscale(), "text_grayscale", ENTITIES_TRANSLUCENT,
 				CUTOUT));
-		put(new Element(RenderPipelines.TEXT_POLYGON_OFFSET, "text_offset", ENTITIES_TRANSLUCENT,
+		put(new Element(GamePipelines.textPolygonOffset(), "text_offset", ENTITIES_TRANSLUCENT,
 				CUTOUT));
-		put(new Element(RenderPipelines.TEXT_GRAYSCALE_POLYGON_OFFSET, "text_grayscale_offset",
+		put(new Element(GamePipelines.textGrayscalePolygonOffset(), "text_grayscale_offset",
 				ENTITIES_TRANSLUCENT, CUTOUT));
-		put(new Element(RenderPipelines.TEXT_SEE_THROUGH, "text_see_through", ENTITIES_TRANSLUCENT,
+		put(new Element(GamePipelines.textSeeThrough(), "text_see_through", ENTITIES_TRANSLUCENT,
 				CUTOUT));
-		put(new Element(RenderPipelines.TEXT_GRAYSCALE_SEE_THROUGH, "text_grayscale_see_through",
+		put(new Element(GamePipelines.textGrayscaleSeeThrough(), "text_grayscale_see_through",
 				ENTITIES_TRANSLUCENT, CUTOUT));
-		// The box a text display draws behind its lines, and the two rows of this family that PINNED
-		// holds to their own program: Iris keys them on a constant where the six above go through
-		// getText. Not a name plate's box, which is an effect over the font's white glyph and comes
-		// in on the six above with the letters it sits behind; the two render types below have one
-		// caller in the client and it is DisplayRenderer.TextDisplayRenderer. Neither exists on 26.3,
-		// which submits that box as text, so there it arrives on the six rows above.
 		RenderPipeline background = GamePipelines.textBackground();
 		if (background != null) {
 			put(new Element(background, "text_background", ENTITIES_TRANSLUCENT, CUTOUT));
@@ -1226,14 +1221,14 @@ public final class EntityDraw extends FamilyDraw {
 				// only what it submits itself, so the key sits unused there, and the light's walk
 				// here submits the same two families (ShadowGeometry.walk). A twin would be a
 				// compiled module nothing selects.
-				.filter(mob -> mob.pipeline() != RenderPipelines.ENTITY_SHADOW && !mob.lines())
+				.filter(mob -> mob.pipeline() != GamePipelines.entityShadow() && !mob.lines())
 				.map(mob -> {
 					if (!mob.movingBlock()) {
 						return new Element(mob.pipeline(), "shadow_" + mob.element(), SHADOW_ENTITIES,
 							mob.text() ? AlphaTest.NON_ZERO : CUTOUT, RenderStage.ENTITIES, false);
 					}
 
-					String program = RenderPipelines.TRANSLUCENT_BLOCK.equals(mob.pipeline())
+					String program = GamePipelines.translucentBlock().equals(mob.pipeline())
 							? SHADOW_WATER : SHADOW_CUTOUT;
 					return new Element(mob.pipeline(), "shadow_" + mob.element(), program, CUTOUT,
 							RenderStage.ENTITIES, false);
@@ -1243,6 +1238,13 @@ public final class EntityDraw extends FamilyDraw {
 
 	private static void put(Element element) {
 		ELEMENTS.put(element.pipeline(), element);
+	}
+
+	private static void putOptional(RenderPipeline pipeline, String element, String program,
+			AlphaTest alphaTest) {
+		if (pipeline != null) {
+			put(new Element(pipeline, element, program, alphaTest));
+		}
 	}
 
 	/**
@@ -1309,6 +1311,23 @@ public final class EntityDraw extends FamilyDraw {
 			glint("hand_water_glint", RenderStage.HAND_TRANSLUCENT, true);
 
 	/**
+	 * The same four glint moments over {@link EntityMesh#format()}, used to replay the pack's
+	 * {@code gbuffers_armor_glint} overlay on top of Minecraft 26.4's merged-glint item and entity
+	 * draws using their existing vertex buffer, {@code GlintSampler} and glint texture matrix.
+	 */
+	private static final Element ENTITY_GLINT_EARLY =
+			entityGlint("entity_glint", RenderStage.NONE, false);
+
+	private static final Element ENTITY_GLINT_LATE =
+			entityGlint("entity_glint_late", RenderStage.NONE, true);
+
+	private static final Element ENTITY_GLINT_HAND =
+			entityGlint("hand_entity_glint", RenderStage.HAND_SOLID, false);
+
+	private static final Element ENTITY_GLINT_HAND_WATER =
+			entityGlint("hand_water_entity_glint", RenderStage.HAND_TRANSLUCENT, true);
+
+	/**
 	 * One of those four: the game's own glint pipeline, under the phase of the pass it is drawn in and
 	 * on the side of the deferred stage that pass falls.
 	 * <p>
@@ -1322,8 +1341,13 @@ public final class EntityDraw extends FamilyDraw {
 	 * records from the camera reads through {@link LegacyGlsl#GAME_MODEL_VIEW}.
 	 */
 	private static Element glint(String element, RenderStage stage, boolean afterDeferred) {
-		return new Element(RenderPipelines.GLINT, element, ARMOR_GLINT, AlphaTest.NON_ZERO,
+		return new Element(GamePipelines.glint(), element, ARMOR_GLINT, AlphaTest.NON_ZERO,
 				stage, afterDeferred);
+	}
+
+	private static Element entityGlint(String element, RenderStage stage, boolean afterDeferred) {
+		return new Element(GamePipelines.glint(), element, ARMOR_GLINT, AlphaTest.NON_ZERO,
+				stage, afterDeferred, false, true);
 	}
 
 	/**
@@ -1400,7 +1424,7 @@ public final class EntityDraw extends FamilyDraw {
 
 	/** One of those two: the game's own overlay pipeline, on the side of the deferred stage given. */
 	private static Element crumbling(String element, boolean afterDeferred) {
-		return new Element(RenderPipelines.CRUMBLING, element, DAMAGED_BLOCK, CUTOUT,
+		return new Element(GamePipelines.crumbling(), element, DAMAGED_BLOCK, CUTOUT,
 				RenderStage.NONE, afterDeferred, true);
 	}
 
@@ -1485,34 +1509,23 @@ public final class EntityDraw extends FamilyDraw {
 	private static final Map<RenderPipeline, Element> FIXED = new LinkedHashMap<>();
 
 	static {
-		FIXED.put(RenderPipelines.EYES, new Element(RenderPipelines.EYES, "eyes", SPIDER_EYES,
+		FIXED.put(GamePipelines.eyes(), new Element(GamePipelines.eyes(), "eyes", SPIDER_EYES,
 				AlphaTest.NON_ZERO, RenderStage.NONE, false, true));
-		FIXED.put(RenderPipelines.ENTITY_TRANSLUCENT_EMISSIVE,
-				new Element(RenderPipelines.ENTITY_TRANSLUCENT_EMISSIVE, "eyes_emissive", SPIDER_EYES,
+		FIXED.put(GamePipelines.entityTranslucentEmissive(),
+				new Element(GamePipelines.entityTranslucentEmissive(), "eyes_emissive", SPIDER_EYES,
 						CUTOUT, RenderStage.NONE, false, true));
-		// MovingBlockFeatureRenderer uses these three pipelines for falling blocks and blocks carried
-		// by pistons. Iris assigns them directly rather than consulting the entity, block-entity or
-		// hand phase (IrisPipelines.java:25-30), so they belong in this fixed table too.
-		FIXED.put(RenderPipelines.SOLID_BLOCK, new Element(RenderPipelines.SOLID_BLOCK,
+		FIXED.put(GamePipelines.solidBlock(), new Element(GamePipelines.solidBlock(),
 				"moving_solid", TERRAIN_SOLID, AlphaTest.OFF));
-		FIXED.put(RenderPipelines.CUTOUT_BLOCK, new Element(RenderPipelines.CUTOUT_BLOCK,
+		FIXED.put(GamePipelines.cutoutBlock(), new Element(GamePipelines.cutoutBlock(),
 				"moving_cutout", TERRAIN_CUTOUT, AlphaTest.CUTOUT));
-		FIXED.put(RenderPipelines.TRANSLUCENT_BLOCK, new Element(RenderPipelines.TRANSLUCENT_BLOCK,
+		FIXED.put(GamePipelines.translucentBlock(), new Element(GamePipelines.translucentBlock(),
 				"moving_translucent", BLOCK, CUTOUT));
-		// The three lines pipelines Iris keys to the line program (pipeline/IrisPipelines.java:40-42),
-		// no alpha test (ShaderKey.java:72). The fourth built on the same snippet, LINES_DEPTH_BIAS
-		// (RenderPipelines.java:574-580), Iris keys to nothing and neither does this. Under
-		// OUTLINE, which Iris poses on the block outline alone through the render type it wraps
-		// around that one draw (mixin/MixinLevelRenderer.java:270-274): here every lines draw of
-		// the window carries it, and the others riding these pipelines are the gizmos and the debug
-		// shapes, drawn by nobody playing. The side flag is an entity row's, so false and unread:
-		// the three pipelines blend, and blended() is what puts them after the deferred stage.
-		FIXED.put(RenderPipelines.LINES, new Element(RenderPipelines.LINES, "lines", LINE,
+		FIXED.put(GamePipelines.lines(), new Element(GamePipelines.lines(), "lines", LINE,
 				AlphaTest.OFF, RenderStage.OUTLINE, false, false));
-		FIXED.put(RenderPipelines.LINES_TRANSLUCENT, new Element(RenderPipelines.LINES_TRANSLUCENT,
+		FIXED.put(GamePipelines.linesTranslucent(), new Element(GamePipelines.linesTranslucent(),
 				"lines_translucent", LINE, AlphaTest.OFF, RenderStage.OUTLINE, false, false));
-		FIXED.put(RenderPipelines.SECONDARY_BLOCK_OUTLINE,
-				new Element(RenderPipelines.SECONDARY_BLOCK_OUTLINE, "outline_secondary", LINE,
+		FIXED.put(GamePipelines.secondaryBlockOutline(),
+				new Element(GamePipelines.secondaryBlockOutline(), "outline_secondary", LINE,
 						AlphaTest.OFF, RenderStage.OUTLINE, false, false));
 	}
 
@@ -1576,12 +1589,12 @@ public final class EntityDraw extends FamilyDraw {
 		// Where the table's row for it stood and for the table's reason, a constant in Iris that
 		// consults neither mark; the window chooses the piece, as it does for the glint below, the
 		// block a crack lies on deciding which of the game's two halves it is executed in.
-		if (pipeline == RenderPipelines.CRUMBLING) {
+		if (pipeline == GamePipelines.crumbling()) {
 			return translucentFeatures ? CRUMBLING_LATE : CRUMBLING_EARLY;
 		}
 
 		if (HandDraw.drawing()) {
-			if (pipeline == RenderPipelines.GLINT) {
+			if (pipeline == GamePipelines.glint()) {
 				return HandDraw.drawingSolid() ? GLINT_HAND : GLINT_HAND_WATER;
 			}
 
@@ -1593,7 +1606,7 @@ public final class EntityDraw extends FamilyDraw {
 		// above being the other. It has to be: the two differ in the side of the deferred stage they
 		// are bound against, and nothing about a glint draw says which of the game's two halves it
 		// was submitted into.
-		if (pipeline == RenderPipelines.GLINT) {
+		if (pipeline == GamePipelines.glint()) {
 			return translucentFeatures ? GLINT_LATE : GLINT_EARLY;
 		}
 
@@ -1883,7 +1896,7 @@ public final class EntityDraw extends FamilyDraw {
 		if (shadowFeatures) {
 			EntityDraw draw = PackChain.entities();
 			if (draw != null) {
-				draw.dropped(prepared.pipeline());
+				draw.dropped(GameRender.pipelineOf(prepared));
 			}
 
 			return true;
@@ -1905,7 +1918,7 @@ public final class EntityDraw extends FamilyDraw {
 		}
 
 		GpuDevice device = RenderSystem.tryGetDevice();
-		Element element = element(prepared.pipeline());
+		Element element = element(GameRender.pipelineOf(prepared));
 		// Two families and two conditions, because they are served at different moments. The
 		// entities live inside the two windows the level's features are drawn in; the hand is
 		// submitted by this engine itself, twice, and both of those moments fall outside the
@@ -2076,14 +2089,14 @@ public final class EntityDraw extends FamilyDraw {
 		// A grayscale font sheet is handed over swizzled, which is the one place this door does not
 		// bind the game's own view: the sheet holds one channel and a pack has no IS_GRAYSCALE line
 		// to make four of it. GlyphIntensity says what it costs and where Iris does the same.
-		PreparedRenderType.Texture texture = image(prepared);
+		PreparedRenderType.Texture texture = texture(prepared, TEXTURE);
 		program.texture(texture == null ? null
 				: element.intensity() ? GlyphIntensity.view(texture.textureView())
 						: texture.textureView(),
 				texture == null ? null : texture.sampler());
 
 		GraphicsApi.setPipeline(this.open, this.bound);
-		scissor(prepared.scissorState());
+		scissor(GameRender.scissorStateOf(prepared));
 		program.bind(this.open);
 
 		// The game's own transforms, for the same reason the image above is set again per draw and
@@ -2099,7 +2112,47 @@ public final class EntityDraw extends FamilyDraw {
 		this.open.setIndexBuffer(info.indexBuffer(), info.indexType());
 		this.open.drawIndexed(info.indexCount(), 1, info.firstIndex(), info.baseVertex(), 0);
 
+		if (element.mergedGlint() && !element.shadow()) {
+			recordMergedGlint(device, element, prepared, info);
+		}
+
 		return true;
+	}
+
+	/**
+	 * Replays the pack's {@code gbuffers_armor_glint} pass over a Minecraft 26.4 merged-glint item
+	 * or entity draw, reusing the same vertex buffer and {@code DynamicTransforms} slice while
+	 * binding {@code GlintSampler} as the base texture.
+	 */
+	private void recordMergedGlint(GpuDevice device, Element element, PreparedRenderType prepared,
+			StagedVertexBuffer.ExecuteInfo info) {
+		PreparedRenderType.Texture glint = texture(prepared, GLINT_TEXTURE);
+		if (glint == null) {
+			return;
+		}
+
+		Element overlay = element.hand()
+				? (element.afterStage() ? ENTITY_GLINT_HAND_WATER : ENTITY_GLINT_HAND)
+				: (element.afterStage() ? ENTITY_GLINT_LATE : ENTITY_GLINT_EARLY);
+		EntityProgram program = this.programs.get(overlay.element());
+		if (program == null) {
+			return;
+		}
+
+		if (this.drawing != program && !begin(device, overlay, program, prepared)) {
+			return;
+		}
+
+		program.texture(glint.textureView(), glint.sampler());
+		GraphicsApi.setPipeline(this.open, this.bound);
+		scissor(GameRender.scissorStateOf(prepared));
+		program.bind(this.open);
+		if (program.readsGameTransforms()) {
+			this.open.setUniform(LegacyGlsl.GAME_TRANSFORMS, prepared.dynamicTransforms());
+		}
+		this.open.setVertexBuffer(0, info.vertexBuffer().slice());
+		this.open.setIndexBuffer(info.indexBuffer(), info.indexType());
+		this.open.drawIndexed(info.indexCount(), 1, info.firstIndex(), info.baseVertex(), 0);
 	}
 
 	/**
@@ -2191,7 +2244,7 @@ public final class EntityDraw extends FamilyDraw {
 
 		CommandEncoder encoder = device.createCommandEncoder();
 		this.open = descriptor == null
-				? encoder.createRenderPass(() -> LABEL, colour, Optional.empty(), depth,
+				? GraphicsApi.createRenderPass(encoder, () -> LABEL, colour, Optional.empty(), depth,
 						OptionalDouble.empty())
 				: GeometryHold.open(encoder, descriptor);
 		this.drawing = program;
@@ -2283,7 +2336,7 @@ public final class EntityDraw extends FamilyDraw {
 		// stack, which is the thrown trident, reading its own entity data. So the row Iris carries is
 		// reached by almost nothing, and what this engine leaves out is what that row would have
 		// drawn.
-		if (pipeline == RenderPipelines.GLINT) {
+		if (pipeline == GamePipelines.glint()) {
 			Vitrail.logger().info("An enchantment's glint is left out of the shadow map. Iris has a "
 					+ "row for it and cancels the foil while the map is filled, so almost nothing "
 					+ "reaches that row there either; what this leaves out is the little it would "
@@ -2329,17 +2382,17 @@ public final class EntityDraw extends FamilyDraw {
 	 * down to it.
 	 */
 	private void scissor(ScissorState state) {
-		if (state.enabled()) {
+		if (state != null && state.enabled()) {
 			this.open.enableScissor(state.x(), state.y(), state.width(), state.height());
 		} else {
 			this.open.disableScissor();
 		}
 	}
 
-	/** The image the game was going to draw this piece with, or null where it binds none. */
-	private static PreparedRenderType.Texture image(PreparedRenderType prepared) {
+	/** The named texture the game was going to draw this piece with, or null where it binds none. */
+	private static PreparedRenderType.Texture texture(PreparedRenderType prepared, String name) {
 		for (PreparedRenderType.Texture texture : prepared.textures()) {
-			if (TEXTURE.equals(texture.name())) {
+			if (name.equals(texture.name())) {
 				return texture;
 			}
 		}
@@ -2449,6 +2502,17 @@ public final class EntityDraw extends FamilyDraw {
 		if (HandDraw.wanted() && glint) {
 			groups.add(List.of(GLINT_HAND));
 			groups.add(List.of(GLINT_HAND_WATER));
+		}
+
+		boolean entityGlint = served.stream().anyMatch(Element::mergedGlint);
+		if (wanted && entityGlint) {
+			groups.add(List.of(ENTITY_GLINT_EARLY));
+			groups.add(List.of(ENTITY_GLINT_LATE));
+		}
+
+		if (HandDraw.wanted() && entityGlint) {
+			groups.add(List.of(ENTITY_GLINT_HAND));
+			groups.add(List.of(ENTITY_GLINT_HAND_WATER));
 		}
 
 		// One group for the whole shadow table, where the picture takes two: the map has no deferred

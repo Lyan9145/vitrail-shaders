@@ -193,6 +193,12 @@ public final class ProgramTranslator {
 	public static TranslatedProgram translate(Map<ProgramStage, ExpandedUnit> units,
 			VertexInputs inputs, List<String> boundElements, AlphaTest alphaTest, boolean coverage,
 			String program, Map<String, VolumeAtlas> volumes) {
+		return translate(units, inputs, boundElements, alphaTest, coverage, program, volumes, true);
+	}
+
+	public static TranslatedProgram translate(Map<ProgramStage, ExpandedUnit> units,
+			VertexInputs inputs, List<String> boundElements, AlphaTest alphaTest, boolean coverage,
+			String program, Map<String, VolumeAtlas> volumes, boolean gameTextureMatrix) {
 		// Every overload above funnels through here, which is what makes this the one place a
 		// program's whole translation can be clocked, and the one place it can be kept.
 		//
@@ -202,14 +208,14 @@ public final class ProgramTranslator {
 		long began = System.nanoTime();
 		try {
 			String key = TranslationCache.keyOf(units, inputs, boundElements, alphaTest, coverage,
-					program, volumes);
+					program, volumes, gameTextureMatrix);
 			TranslatedProgram served = TranslationCache.lookup(key, inputs);
 			if (served != null) {
 				return declared(served);
 			}
 
-			TranslatedProgram built =
-					translated(units, inputs, boundElements, alphaTest, coverage, program, volumes);
+			TranslatedProgram built = translated(units, inputs, boundElements, alphaTest, coverage,
+					program, volumes, gameTextureMatrix);
 			TranslationCache.store(key, built);
 
 			return declared(built);
@@ -241,13 +247,13 @@ public final class ProgramTranslator {
 
 	private static TranslatedProgram translated(Map<ProgramStage, ExpandedUnit> units,
 			VertexInputs inputs, List<String> boundElements, AlphaTest alphaTest, boolean coverage,
-			String program, Map<String, VolumeAtlas> volumes) {
+			String program, Map<String, VolumeAtlas> volumes, boolean gameTextureMatrix) {
 		Map<ProgramStage, GlslTranslator.Stage> prepared = new LinkedHashMap<>();
 		for (ProgramStage stage : PIPELINE_ORDER) {
 			ExpandedUnit unit = units.get(stage);
 			if (unit != null) {
 				prepared.put(stage, GlslTranslator.prepare(unit, stage, inputs, boundElements,
-						alphaTest, coverage, program, volumes));
+						alphaTest, coverage, program, volumes, gameTextureMatrix));
 			}
 		}
 

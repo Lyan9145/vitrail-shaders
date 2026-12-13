@@ -113,17 +113,15 @@ final class ChainPresent {
 			return VERTEX_ID.equals(id) ? VERTEX : null;
 		});
 
-		this.pipeline = RenderPipeline.builder()
+		this.pipeline = GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "pipeline/chain_present"))
 				.withVertexShader(VERTEX_ID)
 				.withFragmentShader(FRAGMENT_ID)
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.samplers(SAMPLER))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(Optional.empty(), SCREEN_FORMAT,
-						ColorTargetState.WRITE_COLOR))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), SCREEN_FORMAT, ColorTargetState.WRITE_COLOR)
 				.build();
 	}
 
@@ -170,7 +168,8 @@ final class ChainPresent {
 			return false;
 		}
 
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, into, Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
+				Optional.empty())) {
 			GraphicsApi.setPipeline(pass, this.pipeline);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setVertexBuffer(0, quad.slice());

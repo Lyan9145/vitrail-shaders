@@ -1,5 +1,6 @@
 package dev.vitrail.fabric.mixin;
 
+import dev.vitrail.render.GraphicsApi;
 import dev.vitrail.render.pbr.PbrAtlases;
 
 import net.minecraft.client.renderer.texture.SpriteLoader;
@@ -24,6 +25,7 @@ public abstract class AtlasStitchedMixin {
 	@Inject(method = "upload", at = @At("RETURN"), require = 1)
 	private void vitrail$stitched(SpriteLoader.Preparations preparations, CallbackInfo ci) {
 		TextureAtlas atlas = (TextureAtlas) (Object) this;
-		PbrAtlases.stitched(atlas.location(), atlas.getTexture(), preparations.regions().values());
+		PbrAtlases.stitched(atlas.location(), GraphicsApi.atlasTexture(atlas),
+				preparations.regions().values());
 	}
 }

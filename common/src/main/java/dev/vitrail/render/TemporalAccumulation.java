@@ -323,8 +323,8 @@ public final class TemporalAccumulation {
 					.putFloat(weight);
 		}
 
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, this.history[into].view(),
-				Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL,
+				this.history[into].view(), Optional.empty())) {
 			GraphicsApi.setPipeline(pass, compiled);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setUniform(UNIFORM_BLOCK, this.block.currentBuffer());
@@ -438,17 +438,15 @@ public final class TemporalAccumulation {
 	}
 
 	private static RenderPipeline build() {
-		return RenderPipeline.builder()
+		return GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "pipeline/temporal"))
 				.withVertexShader(VERTEX_ID)
 				.withFragmentShader(FRAGMENT_ID)
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.blockAndSamplers(UNIFORM_BLOCK, CURRENT, HISTORY, VECTORS))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(Optional.empty(), FORMAT,
-						ColorTargetState.WRITE_ALL))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), FORMAT, ColorTargetState.WRITE_ALL)
 				.build();
 	}
 }

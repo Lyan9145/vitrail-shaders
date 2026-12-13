@@ -629,7 +629,7 @@ public final class DistantDraw extends FamilyDraw {
 
 		// Neither attachment is cleared, and neither needs to be: the draw covers both whole, the
 		// depth test being ALWAYS and the colour written on every texel.
-		try (RenderPass pass = device.createCommandEncoder().createRenderPass(
+		try (RenderPass pass = GraphicsApi.createRenderPass(device.createCommandEncoder(),
 				() -> SEED_LABEL, this.worldCarried.view(), Optional.empty(), this.blendedView,
 				java.util.OptionalDouble.empty())) {
 			GraphicsApi.setPipeline(pass, compiled);
@@ -862,7 +862,7 @@ public final class DistantDraw extends FamilyDraw {
 		}
 
 		try (RenderPass pass = descriptor == null
-				? encoder.createRenderPass(() -> "Vitrail " + element.element(),
+				? GraphicsApi.createRenderPass(encoder, () -> "Vitrail " + element.element(),
 						main.getColorTextureView(), Optional.empty(), into, clear)
 				: GeometryHold.open(encoder, descriptor)) {
 			GraphicsApi.setPipeline(pass, pipeline);
@@ -1030,7 +1030,7 @@ public final class DistantDraw extends FamilyDraw {
 	}
 
 	private static RenderPipeline buildSeed() {
-		return RenderPipeline.builder()
+		return GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(
 						Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "pipeline/distant_occlusion"))
 				.withVertexShader(SEED_VERTEX_ID)
@@ -1038,14 +1038,12 @@ public final class DistantDraw extends FamilyDraw {
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.blockAndSamplers(SEED_BLOCK, SEED_WORLD, SEED_FAR))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(Optional.empty(), CARRIED_FORMAT,
-						ColorTargetState.WRITE_ALL))
 				// ALWAYS and not the reversed test every other pass of this engine carries: what is
 				// written is already the nearer of the two, worked out in the shader, and a test
 				// against what the image held would keep the frame before it instead.
 				.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), CARRIED_FORMAT, ColorTargetState.WRITE_ALL)
 				.build();
 	}
 

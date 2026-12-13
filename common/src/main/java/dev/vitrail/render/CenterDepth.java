@@ -221,8 +221,8 @@ final class CenterDepth {
 
 		// Loaded rather than cleared: the draw covers the one texel, so a clear would be one more
 		// write of the same texel.
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, this.texels[into].view(),
-				Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL,
+				this.texels[into].view(), Optional.empty())) {
 			GraphicsApi.setPipeline(pass, compiled);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setUniform(UNIFORM_BLOCK, this.factor.currentBuffer());
@@ -350,17 +350,15 @@ final class CenterDepth {
 	}
 
 	private static RenderPipeline build() {
-		return RenderPipeline.builder()
+		return GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "pipeline/center_depth"))
 				.withVertexShader(VERTEX_ID)
 				.withFragmentShader(FRAGMENT_ID)
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.blockAndSamplers(UNIFORM_BLOCK, SCENE, BEFORE))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				.withColorTargetState(new ColorTargetState(Optional.empty(), FORMAT,
-						ColorTargetState.WRITE_ALL))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), FORMAT, ColorTargetState.WRITE_ALL)
 				.build();
 	}
 }

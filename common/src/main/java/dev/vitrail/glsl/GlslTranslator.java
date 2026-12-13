@@ -416,6 +416,13 @@ public final class GlslTranslator {
 
 	/** Whether the fragment stage is asked for the coverage mask on top of what the pack writes. */
 	private final boolean coverage;
+
+	/**
+	 * Whether {@code gl_TextureMatrix[0]} reads {@code DynamicTransforms.TextureMat}. False for
+	 * Minecraft 26.4 merged-glint item and entity base passes, where {@code TextureMat} carries the
+	 * glint animation matrix rather than a transform for {@code UV0}.
+	 */
+	private final boolean gameTextureMatrixEnabled;
 	private final TokenStream tokens;
 
 	/** The varyings this stage had to hand over one location at a time. */
@@ -703,7 +710,7 @@ public final class GlslTranslator {
 
 	private GlslTranslator(ExpandedUnit unit, ProgramStage stage, Map<String, String> engineDefines,
 			VertexInputs inputs, List<String> bound, AlphaTest alphaTest, boolean coverage,
-			String program, Map<String, VolumeAtlas> volumes) {
+			String program, Map<String, VolumeAtlas> volumes, boolean gameTextureMatrixEnabled) {
 		this.unit = unit;
 		this.stage = stage;
 		this.engineDefines = engineDefines;
@@ -712,6 +719,7 @@ public final class GlslTranslator {
 		this.alphaTest = alphaTest;
 		this.coverage = coverage;
 		this.program = program;
+		this.gameTextureMatrixEnabled = gameTextureMatrixEnabled;
 
 		// Tokens cost far more than the text they came from, roughly seventy bytes each, so a unit
 		// the expander should never have produced has to be refused before it is read rather than
@@ -793,9 +801,19 @@ public final class GlslTranslator {
 	public static Stage prepare(ExpandedUnit unit, ProgramStage stage, VertexInputs inputs,
 			List<String> bound, AlphaTest alphaTest, boolean coverage, String program,
 			Map<String, VolumeAtlas> volumes) {
+		return prepare(unit, stage, inputs, bound, alphaTest, coverage, program, volumes, true);
+	}
+
+	/**
+	 * The same again, told whether {@code gl_TextureMatrix[0]} reads the draw's per-draw texture
+	 * matrix from {@code DynamicTransforms}.
+	 */
+	public static Stage prepare(ExpandedUnit unit, ProgramStage stage, VertexInputs inputs,
+			List<String> bound, AlphaTest alphaTest, boolean coverage, String program,
+			Map<String, VolumeAtlas> volumes, boolean gameTextureMatrixEnabled) {
 		GlslTranslator translator = new GlslTranslator(unit, stage,
 				EngineDefines.table(EngineDefines.machine()), inputs, bound, alphaTest, coverage,
-				program, volumes);
+				program, volumes, gameTextureMatrixEnabled);
 		translator.rewrite();
 
 		return new Stage(translator);
@@ -2408,7 +2426,8 @@ public final class GlslTranslator {
 				continue;
 			}
 
-			if (name.equals("gl_TextureMatrix") && LegacyGlsl.bindsGameTransforms(this.program)
+			if (name.equals("gl_TextureMatrix") && this.gameTextureMatrixEnabled
+					&& LegacyGlsl.bindsGameTransforms(this.program)
 					&& rewriteGameTextureMatrix(index)) {
 				continue;
 			}

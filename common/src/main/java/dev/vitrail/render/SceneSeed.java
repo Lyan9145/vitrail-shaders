@@ -326,20 +326,15 @@ final class SceneSeed {
 			return VERTEX_ID.equals(id) ? VERTEX : null;
 		});
 
-		this.pipeline = RenderPipeline.builder()
+		this.pipeline = GraphicsApi.withColorTarget(RenderPipeline.builder()
 				.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "pipeline/scene_seed"))
 				.withVertexShader(VERTEX_ID)
 				.withFragmentShader(FRAGMENT_ID)
 				.withBindGroupLayout(BindGroupLayouts.GLOBALS)
 				.withBindGroupLayout(GraphicsApi.samplers(SAMPLER, COVERAGE, DEPTH, DISTANT))
 				.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-				// The format of the target as the pack declared it, not the one of the main
-				// target: setting a pipeline whose colour state disagrees with the attachment
-				// throws, and the message names both formats, which is the useful failure.
-				.withColorTargetState(new ColorTargetState(Optional.empty(), destination,
-						ColorTargetState.WRITE_ALL))
 				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-				.withCull(false)
+				.withCull(false), Optional.empty(), destination, ColorTargetState.WRITE_ALL)
 				.build();
 
 		this.empties = this.extras.isEmpty() ? null : emptiesPipeline(this.extras);
@@ -365,8 +360,8 @@ final class SceneSeed {
 		// form writes slot nought every time, so three targets would leave one state and a pipeline
 		// the pass refuses to bind, by name and in the middle of the world.
 		for (int slot = 0; slot < extras.size(); slot++) {
-			builder.withColorTargetState(slot, new ColorTargetState(Optional.empty(),
-					extras.get(slot).format(), ColorTargetState.WRITE_ALL));
+			GraphicsApi.withColorTarget(builder, slot, Optional.empty(),
+					extras.get(slot).format(), ColorTargetState.WRITE_ALL);
 		}
 
 		return builder.build();
@@ -492,7 +487,8 @@ final class SceneSeed {
 
 		// Loaded rather than cleared: the clears have already run, and the draw no longer covers the
 		// target whole in any case.
-		try (RenderPass pass = encoder.createRenderPass(() -> LABEL, into, Optional.empty())) {
+		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
+				Optional.empty())) {
 			GraphicsApi.setPipeline(pass, this.pipeline);
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setVertexBuffer(0, quad.slice());
