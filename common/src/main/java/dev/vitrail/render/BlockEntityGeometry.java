@@ -40,13 +40,13 @@ package dev.vitrail.render;
 public final class BlockEntityGeometry {
 
 	/** Raised around the block entity dispatcher, which is the only moment the answer is known. */
-	private static volatile boolean submitting;
+	private static boolean submitting;
 
 	/** Raised around one submission being turned into vertices, which is where a draw is picked. */
-	private static volatile boolean building;
+	private static boolean building;
 
 	/** Raised around one draw being executed, which is where the door reads it. */
-	private static volatile boolean drawing;
+	private static boolean drawing;
 
 	private BlockEntityGeometry() {
 	}

@@ -93,6 +93,10 @@ public final class GraphicsApi {
 	/** Cached single-subpass RenderPassLayouts keyed by color slot formats + optional depth format. */
 	private static final Map<LayoutKey, RenderPassLayout> LAYOUTS = new ConcurrentHashMap<>();
 
+	/** Fast cache for single-colour layouts (depthOrdinal 0 = no depth, else depth.ordinal() + 1). */
+	private static final RenderPassLayout[][] SINGLE_COLOR_LAYOUTS =
+			new RenderPassLayout[GpuFormat.values().length][GpuFormat.values().length + 1];
+
 	/** Dropped vanilla entity pipeline subpasses awaiting immediate recompile in EntityMesh.settle. */
 	private static final Map<RenderPipeline, List<RenderPassLayout.Subpass>> DROPPED_SUBPASSES =
 			new ConcurrentHashMap<>();
@@ -176,8 +180,20 @@ public final class GraphicsApi {
 	/** Returns a cached single-subpass RenderPassLayout for the given colour slots and optional depth. */
 	public static RenderPassLayout layoutFor(List<@Nullable GpuFormat> colorFormats,
 			@Nullable GpuFormat depthFormat) {
-		List<@Nullable GpuFormat> keyColors = new ArrayList<>(colorFormats);
-		LayoutKey key = new LayoutKey(keyColors, depthFormat);
+		if (colorFormats.size() == 1) {
+			GpuFormat single = colorFormats.get(0);
+			if (single != null) {
+				return singleColorLayout(single, depthFormat);
+			}
+		}
+
+		LayoutKey probe = new LayoutKey(colorFormats, depthFormat);
+		RenderPassLayout cached = LAYOUTS.get(probe);
+		if (cached != null) {
+			return cached;
+		}
+
+		LayoutKey key = new LayoutKey(new ArrayList<>(colorFormats), depthFormat);
 		return LAYOUTS.computeIfAbsent(key, k -> {
 			RenderPassLayout.Builder builder = RenderPassLayout.builder("Vitrail");
 			RenderPassLayout.Builder.Subpass subpass = builder.withSubpass("Main");
@@ -196,6 +212,30 @@ public final class GraphicsApi {
 
 			return builder.build();
 		});
+	}
+
+	private static RenderPassLayout singleColorLayout(GpuFormat colorFormat,
+			@Nullable GpuFormat depthFormat) {
+		int c = colorFormat.ordinal();
+		int d = depthFormat == null ? 0 : depthFormat.ordinal() + 1;
+		RenderPassLayout layout = SINGLE_COLOR_LAYOUTS[c][d];
+		if (layout != null) {
+			return layout;
+		}
+
+		LayoutKey key = new LayoutKey(List.of(colorFormat), depthFormat);
+		layout = LAYOUTS.computeIfAbsent(key, k -> {
+			RenderPassLayout.Builder builder = RenderPassLayout.builder("Vitrail");
+			RenderPassLayout.Builder.Subpass subpass = builder.withSubpass("Main");
+			subpass.withColorAttachment(builder.withAttachment(colorFormat), 0);
+			if (depthFormat != null) {
+				subpass.withDepthAttachment(builder.withAttachment(depthFormat));
+			}
+
+			return builder.build();
+		});
+		SINGLE_COLOR_LAYOUTS[c][d] = layout;
+		return layout;
 	}
 
 	/** Derives the default subpass a Vitrail pipeline compiles against ahead of time. */
@@ -231,10 +271,8 @@ public final class GraphicsApi {
 	public static RenderPass createRenderPass(CommandEncoder encoder, Supplier<String> label,
 			GpuTextureView color, Optional<Vector4fc> clearColor, @Nullable GpuTextureView depth,
 			OptionalDouble clearDepth) {
-		List<@Nullable GpuFormat> colors = new ArrayList<>(1);
-		colors.add(color.texture().getFormat());
 		GpuFormat depthFmt = depth == null ? null : depth.texture().getFormat();
-		RenderPassLayout layout = layoutFor(colors, depthFmt);
+		RenderPassLayout layout = singleColorLayout(color.texture().getFormat(), depthFmt);
 		return encoder.createRenderPass(label, layout, color, clearColor, depth, clearDepth);
 	}
 

@@ -50,6 +50,11 @@ public class VectorizedFunction implements TypedFunction {
 	}
 
 	@Override
+	public boolean isPure() {
+		return this.inner.isPure();
+	}
+
+	@Override
 	public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
 		for (int p = 0; p < params.length; p++) {
 			final Expression param = params[p];

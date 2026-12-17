@@ -300,6 +300,13 @@ public final class ParticleDraw extends FamilyDraw {
 		}
 	}
 
+	/** Fast check for whether {@code pass} is the active particle pass, avoiding map lookups on all other passes. */
+	@SuppressWarnings("ReferenceEquality")
+	public static boolean isActivePass(RenderPass pass) {
+		ParticleDraw draw = PackChain.particles();
+		return draw != null && draw.pass == pass;
+	}
+
 	/**
 	 * The pipeline one draw of the group is really recorded with, whoever asked for it.
 	 * <p>

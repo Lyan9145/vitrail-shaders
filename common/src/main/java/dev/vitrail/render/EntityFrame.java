@@ -91,6 +91,13 @@ public final class EntityFrame {
 	 */
 	public static boolean faceNormal(float[] into, float x0, float y0, float z0, float x1, float y1,
 			float z1, float x2, float y2, float z2, float x3, float y3, float z3) {
+		return faceNormal(into, 0, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3);
+	}
+
+	/** Writes the unit face normal into {@code into[offset..offset+2]}, or returns false if degenerate. */
+	public static boolean faceNormal(float[] into, int offset, float x0, float y0, float z0,
+			float x1, float y1, float z1, float x2, float y2, float z2, float x3, float y3,
+			float z3) {
 		float ax = x2 - x0;
 		float ay = y2 - y0;
 		float az = z2 - z0;
@@ -107,9 +114,9 @@ public final class EntityFrame {
 		}
 
 		float scale = (float) (1.0 / Math.sqrt(square));
-		into[0] = nx * scale;
-		into[1] = ny * scale;
-		into[2] = nz * scale;
+		into[offset] = nx * scale;
+		into[offset + 1] = ny * scale;
+		into[offset + 2] = nz * scale;
 
 		return true;
 	}

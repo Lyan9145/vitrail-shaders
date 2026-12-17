@@ -1455,11 +1455,10 @@ public final class DistantDraw extends FamilyDraw {
 				ByteBuffer data = view.data();
 				for (int index = 0; index < sections.size(); index++) {
 					DhLods.Section section = sections.get(index);
-					data.position((base + index) * stride);
-					Std140Builder.intoBuffer(data).putVec3(
-							(float) (section.x() - camera.x),
-							(float) (section.y() - camera.y),
-							(float) (section.z() - camera.z));
+					int pos = (base + index) * stride;
+					data.putFloat(pos, (float) (section.x() - camera.x));
+					data.putFloat(pos + 4, (float) (section.y() - camera.y));
+					data.putFloat(pos + 8, (float) (section.z() - camera.z));
 				}
 			}
 

@@ -68,6 +68,9 @@ public final class GameRender {
 	/** The depth they are tested against meanwhile, the world's. */
 	private static @Nullable GpuTextureView featuresDepth;
 
+	/** Whether any unserved translucent draw actually opened the feature layer pass this frame. */
+	private static boolean featuresTouched;
+
 	private GameRender() {
 	}
 
@@ -85,6 +88,16 @@ public final class GameRender {
 		return true;
 	}
 
+	/** Whether the feature layer clears lazily on first real draw rather than via standalone clear. */
+	public static boolean defersFeatureClear() {
+		return true;
+	}
+
+	/** Whether any unserved translucent feature actually drew into the redirected layer this frame. */
+	public static boolean featuresTouched() {
+		return featuresTouched;
+	}
+
 	/**
 	 * Sends the game's translucent features into these two images until
 	 * {@link #endFeatureRedirect()}.
@@ -92,6 +105,7 @@ public final class GameRender {
 	public static void redirectFeatures(GpuTextureView colour, GpuTextureView depth) {
 		featuresColour = colour;
 		featuresDepth = depth;
+		featuresTouched = false;
 	}
 
 	/** Puts the game's draws back on the targets they name. Safe where nothing was redirected. */
@@ -105,9 +119,10 @@ public final class GameRender {
 	 * where none does and the phase keeps the pass it was handed. The caller closes it once the phase
 	 * is drawn.
 	 * <p>
-	 * A {@link LevelPass} and not a plain pass, for the reason {@link #renderAllFeatures} gives: the
-	 * entity door records a run of draws the pack serves into a pass of its own, and this one has to
-	 * step aside for it. Nothing is emptied, the layer having been emptied where it was opened.
+	 * Opened lazily ({@code first == null}): when every translucent feature is served by
+	 * {@link EntityDraw}, no Vulkan render pass is opened on the layer, no standalone clear stop is
+	 * paid, and {@link #featuresTouched()} stays false so {@link FeatureLayer#compose} is skipped.
+	 * On the first unserved draw, the layer's clear is folded into that pass's load-op.
 	 */
 	public static @Nullable RenderPass featuresPass() {
 		GpuTextureView colour = featuresColour;
@@ -118,13 +133,14 @@ public final class GameRender {
 
 		CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
 		Supplier<String> label = () -> "Vitrail translucent features";
-		RenderPass pass = LevelPass.open(GraphicsApi.createRenderPass(encoder, label, colour,
-				Optional.empty(), depth, OptionalDouble.empty()), colour, depth,
-				() -> GraphicsApi.createRenderPass(encoder, label, colour, Optional.empty(), depth,
-						OptionalDouble.empty()));
-		RenderSystem.bindDefaultUniforms(pass);
-
-		return pass;
+		return LevelPass.open(null, colour, depth, () -> {
+			Optional<org.joml.Vector4fc> clear = featuresTouched
+					? Optional.empty()
+					: Optional.of(FeatureLayer.TRANSPARENT);
+			featuresTouched = true;
+			return GraphicsApi.createRenderPass(encoder, label, colour, clear, depth,
+					OptionalDouble.empty());
+		});
 	}
 
 	/**

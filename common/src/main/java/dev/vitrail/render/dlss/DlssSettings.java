@@ -233,7 +233,15 @@ public final class DlssSettings {
 		return upscaler == Upscaler.DLSS || frameGeneration != FrameGeneration.OFF;
 	}
 
-	private static synchronized void ensureRead() {
+	private static void ensureRead() {
+		if (read) {
+			return;
+		}
+
+		readLocked();
+	}
+
+	private static synchronized void readLocked() {
 		if (read) {
 			return;
 		}

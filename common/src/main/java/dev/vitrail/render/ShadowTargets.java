@@ -252,6 +252,7 @@ final class ShadowTargets {
 	/** Load-ops waiting for the first shadow pass of the frame, or a standalone encode if none opens. */
 	private final Vector4fc[] pendingColour = new Vector4fc[MAX_COLOURS];
 	private boolean pendingDepth;
+	private boolean clearedClean;
 
 	/**
 	 * @param named   which buffers a program of the place draws into or samples, from
@@ -455,8 +456,13 @@ final class ShadowTargets {
 	 * the pack then reads is the image this call just took to the far plane, at no cost per frame.
 	 */
 	void clear(CommandEncoder encoder) {
+		if (this.clearedClean) {
+			return;
+		}
+
 		stash();
 		flushPending(encoder);
+		this.clearedClean = this.depth != null;
 	}
 
 	/**
@@ -464,6 +470,7 @@ final class ShadowTargets {
 	 * them the way OpenGL clears as it binds the FBO.
 	 */
 	void defer() {
+		this.clearedClean = false;
 		stash();
 	}
 
@@ -649,8 +656,8 @@ final class ShadowTargets {
 		this.chainWritten[0] = MipmapReduction.generate(encoder, this.depth);
 		// Its own chain over its own base, which the copy has just written. Left out, the levels of
 		// shadowtex1 would hold the average of whatever the last fill saw, which is a frame of the
-		// world older than the base under them.
-		this.chainWritten[1] = this.noTranslucents != null
+		// world older than the base under them. Skipped when shadowtex1 was not copied this frame.
+		this.chainWritten[1] = this.copied && this.noTranslucents != null
 				&& MipmapReduction.generate(encoder, this.noTranslucents);
 	}
 
@@ -719,6 +726,7 @@ final class ShadowTargets {
 		}
 
 		this.copied = false;
+		this.clearedClean = false;
 		// The store holds level nought alone, so a restore leaves the levels above it standing for
 		// a map that is no longer under them. The tail of the stage fills them again.
 		this.chainWritten[0] = false;
@@ -835,6 +843,7 @@ final class ShadowTargets {
 
 	void release() {
 		this.copied = false;
+		this.clearedClean = false;
 		this.chainWritten[0] = false;
 		this.chainWritten[1] = false;
 		// The one-level view first, and only where it is an object of its own: on a map with no

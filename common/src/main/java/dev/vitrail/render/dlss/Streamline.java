@@ -171,6 +171,10 @@ public final class Streamline {
 
 	/** The one frame token of the frame being built, minted at its head, or nought. */
 	private static volatile long frameToken;
+	private static final MemorySegment FRAME_TOKEN_OUT = Arena.global().allocate(ADDRESS);
+	private static final MemorySegment REFLEX_OPTIONS_BUF =
+			structure(Arena.global(), 48, REFLEX_OPTIONS, 1);
+	private static boolean reflexConfigured;
 	private static boolean markerFailed;
 
 	private Streamline() {
@@ -441,7 +445,7 @@ public final class Streamline {
 		boolean wantFg = DlssSettings.frameGeneration() != DlssSettings.FrameGeneration.OFF;
 		int[] wanted = wantFg
 				? new int[] {FEATURE_DLSS, FEATURE_REFLEX, FEATURE_PCL, FEATURE_DLSS_G}
-				: new int[] {FEATURE_DLSS};
+				: new int[] {FEATURE_DLSS, FEATURE_REFLEX, FEATURE_PCL};
 		MemorySegment features = arena.allocate(JAVA_INT, wanted.length);
 		for (int i = 0; i < wanted.length; i++) {
 			features.setAtIndex(JAVA_INT, i, wanted[i]);
@@ -670,8 +674,8 @@ public final class Streamline {
 		boolean wantFg = DlssSettings.frameGeneration() != DlssSettings.FrameGeneration.OFF;
 		dlssSupported = supported(FEATURE_DLSS, adapter);
 		dlssgSupported = wantFg && supported(FEATURE_DLSS_G, adapter);
-		reflexSupported = wantFg && supported(FEATURE_REFLEX, adapter);
-		pclSupported = wantFg && supported(FEATURE_PCL, adapter);
+		reflexSupported = supported(FEATURE_REFLEX, adapter);
+		pclSupported = supported(FEATURE_PCL, adapter);
 		status = status + String.format(Locale.ROOT,
 				"; DLSS %s, DLSS Frame Generation %s, Reflex %s, PCL %s",
 				dlssSupported ? "supported" : "unsupported",
@@ -694,9 +698,37 @@ public final class Streamline {
 	// The frame.
 
 	/**
+	 * Whether Reflex low-latency sleep and PCL markers should run on this frame. Active whenever
+	 * Streamline is proxying and the adapter supports Reflex (both with frame generation and with
+	 * DLSS Super Resolution alone), until shutdown begins.
+	 */
+	public static boolean reflexActive() {
+		return proxied() && reflexSupported && !DlssFrameGeneration.isClosing();
+	}
+
+	/** Configures Reflex once per session when supported, before the first sleep or FG switch. */
+	static void ensureReflexOptions() {
+		if (reflexConfigured || !reflexSupported || !proxied()) {
+			return;
+		}
+
+		reflexConfigured = true;
+		try {
+			DlssSettings.Reflex mode = DlssSettings.reflex();
+			REFLEX_OPTIONS_BUF.set(JAVA_INT, 32, mode.mode());
+			int reflex = reflexSetOptions(REFLEX_OPTIONS_BUF);
+			Vitrail.logger().info("Reflex set to {}, sl::Result {}",
+					mode == DlssSettings.Reflex.BOOST ? "low latency with boost" : "low latency",
+					reflex);
+		} catch (Throwable e) {
+			Vitrail.logger().warn("Could not configure Reflex options", e);
+		}
+	}
+
+	/**
 	 * Opens a frame: one token, minted here and shared by everything the frame hands Streamline, and
-	 * while frame generation runs, the Reflex sleep and the simulation marker. Frame generation
-	 * refuses a frame whose present markers carry another index than its constants.
+	 * while Reflex is active, the Reflex sleep and the simulation marker. Frame generation refuses a
+	 * frame whose present markers carry another index than its constants.
 	 */
 	public static void beginFrame() {
 		if (!proxied()) {
@@ -704,17 +736,17 @@ public final class Streamline {
 			return;
 		}
 
-		try (Arena arena = Arena.ofConfined()) {
-			MemorySegment out = arena.allocate(ADDRESS);
-			int result = (int) slGetNewFrameToken.invokeExact(out, MemorySegment.NULL);
-			frameToken = result == OK ? out.get(JAVA_LONG, 0) : 0L;
+		try {
+			int result = (int) slGetNewFrameToken.invokeExact(FRAME_TOKEN_OUT, MemorySegment.NULL);
+			frameToken = result == OK ? FRAME_TOKEN_OUT.get(JAVA_LONG, 0) : 0L;
 		} catch (Throwable e) {
 			frameToken = 0L;
 			chainBroken("slGetNewFrameToken threw", e);
 			return;
 		}
 
-		if (frameToken != 0L && DlssFrameGeneration.running()) {
+		if (frameToken != 0L && reflexActive()) {
+			ensureReflexOptions();
 			reflexSleep(frameToken);
 			marker(PCL_SIMULATION_START);
 		}
@@ -729,10 +761,10 @@ public final class Streamline {
 		return frameToken;
 	}
 
-	/** Drops a latency marker on the frame's token, while frame generation runs and not otherwise. */
+	/** Drops a latency marker on the frame's token while Reflex and PCL are active. */
 	public static void marker(int marker) {
 		long token = frameToken;
-		if (token == 0L || !pclSupported || !DlssFrameGeneration.running()) {
+		if (token == 0L || !pclSupported || !reflexActive()) {
 			return;
 		}
 

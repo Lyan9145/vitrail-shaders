@@ -12,6 +12,7 @@ import com.mojang.blaze3d.GpuDeviceLossException;
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -447,6 +448,7 @@ public final class RenderScale {
 	private static TargetSurface upscaled;
 
 	private static GpuBuffer quad;
+	private static GpuBufferSlice quadSlice;
 
 	/**
 	 * The temporal probe, which is nothing at all unless it was asked for on the command line. Held
@@ -559,7 +561,7 @@ public final class RenderScale {
 			return false;
 		}
 
-		if (!ensure(width, height, main.width, main.height)) {
+		if (!ensure(width, height, main.width, main.height, useDlss)) {
 			standDown(main);
 
 			return false;
@@ -625,7 +627,7 @@ public final class RenderScale {
 		DlssFrameGeneration.frame(false);
 		RenderPipeline easu = EASU.get(device);
 		RenderPipeline rcas = easu == null ? null : RCAS.get(device);
-		if (easu != null && rcas != null && upscaled != null) {
+		if (easu != null && rcas != null && ensureFsrTarget(main.width, main.height)) {
 			draw(encoder, device, easu, world, upscaled.view(), FilterMode.LINEAR, UPSCALE_LABEL);
 			// Between the two and not after the sharpen: RCAS raises local contrast, and folding a
 			// sharpened frame into a sharpened history sharpens the same edge once per frame it
@@ -681,6 +683,7 @@ public final class RenderScale {
 		if (quad != null) {
 			quad.close();
 			quad = null;
+			quadSlice = null;
 		}
 	}
 
@@ -731,15 +734,19 @@ public final class RenderScale {
 			return false;
 		}
 
-		GpuTextureView upscaled = DLSS.upscale(encoder, device, quad(device), world, scaled.width,
+		GpuBufferSlice slice = quadSlice(device);
+		GpuTextureView upscaled = DLSS.upscale(encoder, device, slice, world, scaled.width,
 				scaled.height, main.width, main.height);
 		if (upscaled == null) {
 			return false;
 		}
 
-		draw(encoder, device, copy, upscaled, fullColorView(main), FilterMode.NEAREST, UPSCALE_LABEL);
-		DlssFrameGeneration.frame(DLSS.tagFrameGeneration(encoder, device, quad(device),
-				fullColorView(main), scaled.width, scaled.height, main.width, main.height));
+		GpuTextureView mainView = fullColorView(main);
+		if (!DLSS.presentAndTagFrameGeneration(encoder, device, slice, upscaled, mainView,
+				scaled.width, scaled.height, main.width, main.height)) {
+			draw(encoder, device, copy, upscaled, mainView, FilterMode.NEAREST, UPSCALE_LABEL);
+			DlssFrameGeneration.frame(false);
+		}
 
 		return true;
 	}
@@ -757,7 +764,7 @@ public final class RenderScale {
 		}
 
 		GpuDevice device = RenderSystem.getDevice();
-		DLSS.tagInterface(device.createCommandEncoder(), device, quad(device), fullColorView(main));
+		DLSS.tagInterface(device.createCommandEncoder(), device, quadSlice(device), fullColorView(main));
 	}
 
 	/** Puts the game's own textures back into the target's fields, closing nothing. */
@@ -786,7 +793,7 @@ public final class RenderScale {
 	 * either moved. Runs while the main target holds the game's own set, so the resize below
 	 * destroys only textures this class allocated.
 	 */
-	private static boolean ensure(int width, int height, int outWidth, int outHeight) {
+	private static boolean ensure(int width, int height, int outWidth, int outHeight, boolean useDlss) {
 		if (refusedAtSize && (width != refusedWidth || height != refusedHeight)) {
 			refusedAtSize = false;
 		}
@@ -804,10 +811,13 @@ public final class RenderScale {
 				announce(width, height, outWidth, outHeight);
 			}
 
-			if (upscaled == null) {
-				upscaled = new TargetSurface(UPSCALE_LABEL, FORMAT, false, outWidth, outHeight);
-			} else if (upscaled.width() != outWidth || upscaled.height() != outHeight) {
-				upscaled.resize(outWidth, outHeight);
+			if (useDlss) {
+				if (upscaled != null) {
+					upscaled.close();
+					upscaled = null;
+				}
+			} else if (!ensureFsrTarget(outWidth, outHeight)) {
+				return false;
 			}
 		} catch (GpuDeviceLossException e) {
 			throw e;
@@ -824,6 +834,24 @@ public final class RenderScale {
 		}
 
 		return true;
+	}
+
+	private static boolean ensureFsrTarget(int outWidth, int outHeight) {
+		try {
+			if (upscaled == null) {
+				upscaled = new TargetSurface(UPSCALE_LABEL, FORMAT, false, outWidth, outHeight);
+			} else if (upscaled.width() != outWidth || upscaled.height() != outHeight) {
+				upscaled.resize(outWidth, outHeight);
+			}
+
+			return true;
+		} catch (GpuDeviceLossException e) {
+			throw e;
+		} catch (RuntimeException e) {
+			Vitrail.logger().error("Vitrail could not allocate the FSR intermediate at {}x{}",
+					outWidth, outHeight, e);
+			return false;
+		}
 	}
 
 	private static void announce(int width, int height, int outWidth, int outHeight) {
@@ -884,7 +912,7 @@ public final class RenderScale {
 				Optional.empty())) {
 			GraphicsApi.setPipeline(pass, pipeline);
 			RenderSystem.bindDefaultUniforms(pass);
-			pass.setVertexBuffer(0, quad(device).slice());
+			pass.setVertexBuffer(0, quadSlice(device));
 			GraphicsApi.bindTexture(pass, SAMPLER, from,
 					RenderSystem.getSamplerCache().getClampToEdge(filter));
 			pass.draw(VERTICES, 1, 0, 0);
@@ -912,8 +940,14 @@ public final class RenderScale {
 			vertices.asFloatBuffer().put(QUAD);
 			quad = device.createBuffer(() -> "Vitrail upscale quad",
 					GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, vertices);
+			quadSlice = quad.slice();
 		}
 
 		return quad;
+	}
+
+	private static GpuBufferSlice quadSlice(GpuDevice device) {
+		quad(device);
+		return quadSlice;
 	}
 }

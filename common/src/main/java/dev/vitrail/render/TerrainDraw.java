@@ -674,11 +674,12 @@ public final class TerrainDraw {
 	 * precondition and not a hope the catch below covers: the catch names the program it failed on,
 	 * so a missing one would throw a second time from inside it and leave the stage half open.
 	 */
+	private static final TerrainPass[] SHADOW_PASSES = {
+			TerrainPass.SHADOW_SOLID, TerrainPass.SHADOW_CUTOUT, TerrainPass.SHADOW_TRANSLUCENT
+	};
+
 	private boolean shadowsPrepared(GpuDevice device) {
-		for (TerrainPass pass : TerrainPass.values()) {
-			if (!pass.shadow()) {
-				continue;
-			}
+		for (TerrainPass pass : SHADOW_PASSES) {
 
 			TerrainProgram program = this.programs.get(pass);
 			try {
@@ -715,12 +716,10 @@ public final class TerrainDraw {
 	 * compiled, which is what {@link #shadowsPrepared} settles before the stage opens.
 	 */
 	private boolean shadowsServed() {
-		for (TerrainPass pass : TerrainPass.values()) {
-			if (pass.shadow()) {
-				TerrainProgram program = this.programs.get(pass);
-				if (program == null || !program.servable()) {
-					return false;
-				}
+		for (TerrainPass pass : SHADOW_PASSES) {
+			TerrainProgram program = this.programs.get(pass);
+			if (program == null || !program.servable()) {
+				return false;
 			}
 		}
 

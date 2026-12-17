@@ -9,7 +9,6 @@ import com.mojang.renderpearl.backend.vulkan.VulkanRenderPass;
 import com.mojang.renderpearl.backend.vulkan.VulkanRenderPipeline;
 import dev.vitrail.pack.model.TargetName;
 import dev.vitrail.render.GraphicsApi;
-import dev.vitrail.render.PushedDescriptor;
 import dev.vitrail.render.ShadowCompare;
 import dev.vitrail.render.storage.StorageBuffers;
 import dev.vitrail.render.storage.StorageImages;
@@ -59,12 +58,29 @@ public abstract class VulkanRenderPassMixin {
 	@Unique
 	private Set<String> vitrail$compared = Set.of();
 
+	@Unique
+	private @Nullable String vitrail$name;
+
+	@Unique
+	private StorageImages.@Nullable Bound vitrail$image;
+
+	@Unique
+	private StorageBuffers.@Nullable Bound vitrail$buffer;
+
+	@Unique
+	private boolean vitrail$colorImage;
+
 	@WrapOperation(method = "pushDescriptors", require = 1,
 			at = @At(value = "INVOKE", target = "Ljava/util/List;get(I)Ljava/lang/Object;", ordinal = 0))
 	private Object vitrail$entry(List<?> uniforms, int index, Operation<Object> original) {
 		Object uniform = original.call(uniforms, index);
 		if (uniform instanceof CompiledRenderPipeline.CreateInfo.Uniform described) {
-			PushedDescriptor.begin(described.name());
+			String name = described.name();
+			this.vitrail$name = name;
+			this.vitrail$image = StorageImages.bound(name);
+			this.vitrail$buffer = StorageBuffers.bound(name);
+			this.vitrail$colorImage = this.vitrail$image == null && name != null
+					&& TargetName.isImageName(name);
 		}
 
 		return uniform;
@@ -76,7 +92,7 @@ public abstract class VulkanRenderPassMixin {
 							+ "Lorg/lwjgl/vulkan/VkDescriptorImageInfo$Buffer;"))
 	private VkDescriptorImageInfo.Buffer vitrail$view(VkDescriptorImageInfo.Buffer info, long view,
 			Operation<VkDescriptorImageInfo.Buffer> original) {
-		StorageImages.Bound bound = PushedDescriptor.current().image();
+		StorageImages.Bound bound = this.vitrail$image;
 		if (bound != null) {
 			view = bound.view();
 		}
@@ -90,16 +106,17 @@ public abstract class VulkanRenderPassMixin {
 							+ "Lorg/lwjgl/vulkan/VkDescriptorImageInfo$Buffer;"))
 	private VkDescriptorImageInfo.Buffer vitrail$sampler(VkDescriptorImageInfo.Buffer info,
 			long sampler, Operation<VkDescriptorImageInfo.Buffer> original) {
-		PushedDescriptor pushed = PushedDescriptor.current();
-		StorageImages.Bound bound = pushed.image();
-		String name = pushed.name();
-		if ((bound != null && bound.storage())
-				|| (name != null && TargetName.imageIndex(name).isPresent())) {
+		StorageImages.Bound bound = this.vitrail$image;
+		if ((bound != null && bound.storage()) || this.vitrail$colorImage) {
 			sampler = 0L;
-		} else if (ShadowCompare.noted() && name != null && vitrail$compared().contains(name)) {
-			// Behind the one flag, as on 26.2: until the first pack that compares is loaded, every
-			// pass of the game's own pays a volatile read here and nothing else.
-			sampler = ShadowCompare.sampler(this.device);
+		} else if (ShadowCompare.noted()) {
+			String name = this.vitrail$name;
+			Set<String> compared = vitrail$compared();
+			if (name != null && !compared.isEmpty() && compared.contains(name)) {
+				// Behind the one flag, as on 26.2: until the first pack that compares is loaded,
+				// every pass of the game's own pays a volatile read here and nothing else.
+				sampler = ShadowCompare.sampler(this.device);
+			}
 		}
 
 		return original.call(info, sampler);
@@ -111,7 +128,7 @@ public abstract class VulkanRenderPassMixin {
 							+ "Lorg/lwjgl/vulkan/VkDescriptorBufferInfo$Buffer;"))
 	private VkDescriptorBufferInfo.Buffer vitrail$buffer(VkDescriptorBufferInfo.Buffer info,
 			long buffer, Operation<VkDescriptorBufferInfo.Buffer> original) {
-		StorageBuffers.Bound bound = PushedDescriptor.current().buffer();
+		StorageBuffers.Bound bound = this.vitrail$buffer;
 		if (bound != null) {
 			buffer = bound.buffer();
 		}
@@ -125,7 +142,7 @@ public abstract class VulkanRenderPassMixin {
 							+ "Lorg/lwjgl/vulkan/VkDescriptorBufferInfo$Buffer;"))
 	private VkDescriptorBufferInfo.Buffer vitrail$range(VkDescriptorBufferInfo.Buffer info,
 			long range, Operation<VkDescriptorBufferInfo.Buffer> original) {
-		StorageBuffers.Bound bound = PushedDescriptor.current().buffer();
+		StorageBuffers.Bound bound = this.vitrail$buffer;
 		if (bound != null) {
 			range = bound.range();
 		}
@@ -139,16 +156,12 @@ public abstract class VulkanRenderPassMixin {
 							+ "Lorg/lwjgl/vulkan/VkWriteDescriptorSet;"))
 	private VkWriteDescriptorSet vitrail$type(VkWriteDescriptorSet set, int type,
 			Operation<VkWriteDescriptorSet> original) {
-		PushedDescriptor pushed = PushedDescriptor.current();
-		StorageImages.Bound image = pushed.image();
-		String name = pushed.name();
-		if (type == VK12.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
-				&& ((image != null && image.storage())
-						|| (name != null && TargetName.imageIndex(name).isPresent()))) {
-			type = VK12.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-		}
-
-		if (type == VK12.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && pushed.buffer() != null) {
+		if (type == VK12.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+			StorageImages.Bound image = this.vitrail$image;
+			if ((image != null && image.storage()) || this.vitrail$colorImage) {
+				type = VK12.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+			}
+		} else if (type == VK12.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && this.vitrail$buffer != null) {
 			type = VK12.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		}
 

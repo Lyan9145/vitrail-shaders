@@ -40,6 +40,11 @@ public final class PackPlace {
 	 */
 	private static volatile String seen = OVERWORLD;
 
+	private record Cached(Object key, DimensionSet dimensions, String world) {
+	}
+
+	private static volatile Cached cached;
+
 	/** The world the chain now loaded was read for, kept for the line that says what a reload cost. */
 	private static volatile String loaded = OVERWORLD;
 
@@ -87,8 +92,15 @@ public final class PackPlace {
 			return seen;
 		}
 
-		String world = level.dimension().identifier().toString();
+		Object dimKey = level.dimension();
 		DimensionSet dimensions = known;
+		Cached hit = cached;
+		if (hit != null && hit.key() == dimKey && hit.dimensions() == dimensions) {
+			seen = hit.world();
+			return hit.world();
+		}
+
+		String world = level.dimension().identifier().toString();
 		if (dimensions == null || !dimensions.declares(world)) {
 			DimensionType.Skybox sky = level.dimensionType().skybox();
 			if (sky == DimensionType.Skybox.END) {
@@ -98,6 +110,7 @@ public final class PackPlace {
 			}
 		}
 
+		cached = new Cached(dimKey, dimensions, world);
 		seen = world;
 
 		return world;

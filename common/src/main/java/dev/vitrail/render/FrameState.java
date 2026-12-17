@@ -190,6 +190,7 @@ public final class FrameState implements WorldState {
 	private float playerMood;
 	private int eyeBrightnessBlock;
 	private int eyeBrightnessSky;
+	private final BlockPos.MutableBlockPos eyeBlockPos = new BlockPos.MutableBlockPos();
 	private boolean sneaking;
 	private boolean sprinting;
 	private boolean hurt;
@@ -667,9 +668,9 @@ public final class FrameState implements WorldState {
 
 			// At the block the eyes are in, which is not the block the feet are in and is the
 			// whole reason a pack can tell that the player's head is above the water.
-			BlockPos eyeBlock = BlockPos.containing(eye.x, cameraEntity.getEyeY(), eye.z);
-			this.eyeBrightnessBlock = level.getBrightness(LightLayer.BLOCK, eyeBlock) * 16;
-			this.eyeBrightnessSky = level.getBrightness(LightLayer.SKY, eyeBlock) * 16;
+			this.eyeBlockPos.set(eye.x, cameraEntity.getEyeY(), eye.z);
+			this.eyeBrightnessBlock = level.getBrightness(LightLayer.BLOCK, this.eyeBlockPos) * 16;
+			this.eyeBrightnessSky = level.getBrightness(LightLayer.SKY, this.eyeBlockPos) * 16;
 		}
 
 		if (cameraEntity instanceof LivingEntity living) {

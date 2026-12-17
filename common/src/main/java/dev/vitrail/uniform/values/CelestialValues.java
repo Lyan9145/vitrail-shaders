@@ -57,12 +57,10 @@ public final class CelestialValues {
 	 */
 	private static final Settled SUN = new Settled();
 	private static final Settled MOON = new Settled();
-	private static final Settled UP = new Settled();
 	private static final Settled FLASH = new Settled();
 
 	private static final Vector3f SUN_POSITION = new Vector3f();
 	private static final Vector3f MOON_POSITION = new Vector3f();
-	private static final Vector3f UP_POSITION = new Vector3f();
 	private static final Vector3f FLASH_POSITION = new Vector3f();
 
 	private CelestialValues() {
@@ -166,18 +164,13 @@ public final class CelestialValues {
 	}
 
 	/**
-	 * The same fixed quarter turn as the sky, and deliberately not the sky angle: this one is where
-	 * up is, not where the sun is. The camera is the whole of what it turns on.
+	 * Eye-space up vector scaled by 100. {@code rotateY(-90°)} leaves {@code (0, 100, 0, 0)}
+	 * invariant, so {@code gbufferModelView * rotateY(-90°) * (0, 100, 0, 0)} is identically column
+	 * 1 of {@code gbufferModelView} scaled by 100.
 	 */
 	private static void up(WorldState world, Val out) {
-		if (!UP.holds(world.gbufferModelView())) {
-			SCRATCH.set(world.gbufferModelView()).rotateY((float) Math.toRadians(-90.0F));
-			POSITION.set(0.0F, 100.0F, 0.0F, 0.0F);
-			SCRATCH.transform(POSITION);
-			UP_POSITION.set(POSITION.x, POSITION.y, POSITION.z);
-		}
-
-		out.set(UP_POSITION);
+		org.joml.Matrix4fc mv = world.gbufferModelView();
+		out.set(mv.m10() * 100.0F, mv.m11() * 100.0F, mv.m12() * 100.0F);
 	}
 
 	/**

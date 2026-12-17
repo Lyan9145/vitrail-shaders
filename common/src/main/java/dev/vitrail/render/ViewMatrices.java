@@ -186,6 +186,11 @@ public final class ViewMatrices implements ViewSource {
 	private int renderDistanceChunks;
 	private boolean seeded;
 	private boolean shadowSeeded;
+	private boolean passModelViewInverseDirty;
+	private boolean passProjectionInverseDirty;
+	private float shadowOrthoDistance = Float.NaN;
+	private float shadowOrthoNear = Float.NaN;
+	private float shadowOrthoFar = Float.NaN;
 
 	/**
 	 * The volume DH rasterises in, as the device takes it, and the same volume published the way a
@@ -252,7 +257,7 @@ public final class ViewMatrices implements ViewSource {
 		// axes and swing hardest when looking down.
 		this.bob.set(bob);
 		this.modelView.set(bob).mul(view);
-		this.modelView.invert(this.modelViewInverse);
+		this.modelView.invertAffine(this.modelViewInverse);
 
 		this.rendered.set(projection);
 		ClipSpace.toLegacyDepth(projection, this.projection);
@@ -418,10 +423,12 @@ public final class ViewMatrices implements ViewSource {
 			// does not leave half of DH's row standing beside half of the game's.
 			this.distantProjection.m02(0.0F);
 			this.distantProjection.m12(0.0F);
+			ClipSpace.toLegacyDepth(this.distantProjection, this.publishedDistant);
+			this.publishedDistant.invert(this.publishedDistantInverse);
+		} else {
+			this.publishedDistant.set(this.projection);
+			this.publishedDistantInverse.set(this.projectionInverse);
 		}
-
-		ClipSpace.toLegacyDepth(this.distantProjection, this.publishedDistant);
-		this.publishedDistant.invert(this.publishedDistantInverse);
 
 		if (!this.distantSeeded) {
 			this.previousPublishedDistant.set(this.publishedDistant);
@@ -465,7 +472,7 @@ public final class ViewMatrices implements ViewSource {
 					.translate((float) (camera.x() - this.anchorShadowCamera.x),
 							(float) (camera.y() - this.anchorShadowCamera.y),
 							(float) (camera.z() - this.anchorShadowCamera.z));
-			this.mapShadowModelView.invert(this.mapShadowModelViewInverse);
+			this.mapShadowModelView.invertAffine(this.mapShadowModelViewInverse);
 			this.mapShadowProjection.set(this.anchorShadowProjection);
 			this.mapShadowProjectionInverse.set(this.anchorShadowProjectionInverse);
 		}
@@ -484,32 +491,19 @@ public final class ViewMatrices implements ViewSource {
 		}
 
 		snapToGrid(this.shadowModelView, intervalSize, camera);
-		this.shadowModelView.invert(this.shadowModelViewInverse);
+		this.shadowModelView.invertAffine(this.shadowModelViewInverse);
 
-		// Both planes off the same reach, and the reach is the one Iris resolves a -1 with:
-		// ShadowMatrices.createOrthoMatrix is handed -DHCompat.getRenderDistance() * 16 and
-		// +the same (shadows/ShadowRenderer.java:429), and that call answers the game's render
-		// distance in CHUNKS while Distant Horizons is not drawing and that mod's own in BLOCKS
-		// while it is (compat/dh/DHCompatInternal.java:102-109, reached through :111-113). The
-		// sixteen therefore multiplies
-		// two different units, which is exactly what dhRenderDistance already carries for the
-		// uniform of the same name, so the two cannot part company here.
-		//
-		// It is not a rounding: without the mod this is the render distance in blocks, as it has
-		// always been, and with it the box along the light grows by that mod's own reach times
-		// sixteen. AND THE PACKS ASK FOR IT. A shadow plane of -1 is what a pack writes to hand the
-		// choice back, and Bliss writes both of them as -1 in the one branch its Distant Horizons
-		// shadow map setting opens: at the game's own render distance the box would reach a hundred
-		// and twenty eight blocks either side of the camera, and a far terrain that BEGINS where the
-		// game's chunks end would be clipped out of the map the pack just asked to have it in.
 		float reach = dhRenderDistance() * 16.0F;
 		float near = plane(nearPlane, -reach);
 		float far = plane(farPlane, reach);
-		// False, and deliberately so. Iris asks the device whether it wants 0..1 here, which is
-		// right for the matrix it draws the shadow map with and wrong for the one it publishes.
-		// We only publish, so this one is always the legacy volume.
-		this.shadowProjection.setOrthoSymmetric(distance * 2.0F, distance * 2.0F, near, far, false);
-		this.shadowProjection.invert(this.shadowProjectionInverse);
+		if (distance != this.shadowOrthoDistance || near != this.shadowOrthoNear
+				|| far != this.shadowOrthoFar) {
+			this.shadowOrthoDistance = distance;
+			this.shadowOrthoNear = near;
+			this.shadowOrthoFar = far;
+			this.shadowProjection.setOrthoSymmetric(distance * 2.0F, distance * 2.0F, near, far, false);
+			this.shadowProjection.invertOrtho(this.shadowProjectionInverse);
+		}
 
 		if (!this.shadowSeeded) {
 			// The first frame has no map and no history, so the published pair is the fresh one:
@@ -575,28 +569,26 @@ public final class ViewMatrices implements ViewSource {
 
 		if (this.passSet) {
 			this.passModelView.set(cameraBob()).mul(matrix);
-			this.passModelView.invert(this.passModelViewInverse);
+			this.passModelViewInverseDirty = true;
+		} else {
+			this.passModelViewInverseDirty = false;
 		}
 	}
 
-	/**
-	 * The projection the pass about to write its block is drawn under, or null for the frame's.
-	 * <p>
-	 * Through the same conversion the frame's goes through, and that is the whole of what this method
-	 * does beyond storing: what a pass hands in is the volume the game draws in, reversed over 0..1,
-	 * and what a pack reads is the legacy one. Converted here rather than by the caller, so that the
-	 * two projections a pack can read cannot end up in two different volumes.
-	 * <p>
-	 * <strong>The bob is deliberately NOT put on the front, where {@link #passModelView} puts
-	 * it.</strong> The two are one decision: this engine publishes the bob in the model view, so a
-	 * pass that sets both hands in a projection without it and a model view the bob is multiplied
-	 * into. A bob in both would apply it twice, and the hand would swing at double the walk.
-	 */
+	@SuppressWarnings("ReferenceEquality")
 	void passProjection(Matrix4fc matrix) {
 		this.passProjectionSet = matrix != null;
 		if (this.passProjectionSet) {
-			ClipSpace.toLegacyDepth(matrix, this.passProjection);
-			this.passProjection.invert(this.passProjectionInverse);
+			if (matrix == this.distantProjection) {
+				this.passProjection.set(this.publishedDistant);
+				this.passProjectionInverse.set(this.publishedDistantInverse);
+				this.passProjectionInverseDirty = false;
+			} else {
+				ClipSpace.toLegacyDepth(matrix, this.passProjection);
+				this.passProjectionInverseDirty = true;
+			}
+		} else {
+			this.passProjectionInverseDirty = false;
 		}
 	}
 
@@ -674,7 +666,16 @@ public final class ViewMatrices implements ViewSource {
 
 	@Override
 	public Matrix4fc passModelViewInverse() {
-		return this.passSet ? this.passModelViewInverse : this.modelViewInverse;
+		if (!this.passSet) {
+			return this.modelViewInverse;
+		}
+
+		if (this.passModelViewInverseDirty) {
+			this.passModelView.invert(this.passModelViewInverse);
+			this.passModelViewInverseDirty = false;
+		}
+
+		return this.passModelViewInverse;
 	}
 
 	@Override
@@ -684,7 +685,16 @@ public final class ViewMatrices implements ViewSource {
 
 	@Override
 	public Matrix4fc passProjectionInverse() {
-		return this.passProjectionSet ? this.passProjectionInverse : this.projectionInverse;
+		if (!this.passProjectionSet) {
+			return this.projectionInverse;
+		}
+
+		if (this.passProjectionInverseDirty) {
+			this.passProjection.invert(this.passProjectionInverse);
+			this.passProjectionInverseDirty = false;
+		}
+
+		return this.passProjectionInverse;
 	}
 
 	@Override

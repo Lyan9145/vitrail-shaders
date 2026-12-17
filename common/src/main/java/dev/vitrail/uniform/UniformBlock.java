@@ -29,7 +29,7 @@ import java.util.List;
  */
 public final class UniformBlock {
 
-	private final List<Member> members;
+	private final Member[] members;
 	private final List<String> unanswered;
 	private final int size;
 
@@ -79,7 +79,7 @@ public final class UniformBlock {
 			resolved.add(new Member(member.name(), shape, array ? declared : 1, array, source));
 		}
 
-		this.members = List.copyOf(resolved);
+		this.members = resolved.toArray(Member[]::new);
 		this.unanswered = List.copyOf(missing);
 		this.size = walk(new Std140Counter(), null).size();
 	}

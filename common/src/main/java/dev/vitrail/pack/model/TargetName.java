@@ -43,18 +43,8 @@ public final class TargetName {
 			return OptionalInt.of(legacy);
 		}
 
-		if (!name.startsWith(PREFIX)) {
-			return OptionalInt.empty();
-		}
-
-		String digits = name.substring(PREFIX.length());
-		if (digits.isEmpty() || digits.length() > 2 || !digits.chars().allMatch(Character::isDigit)) {
-			return OptionalInt.empty();
-		}
-
-		int index = Integer.parseInt(digits);
-
-		return index < MAX_TARGETS ? OptionalInt.of(index) : OptionalInt.empty();
+		int parsed = parseSuffixedIndex(name, PREFIX);
+		return parsed >= 0 ? OptionalInt.of(parsed) : OptionalInt.empty();
 	}
 
 	/**
@@ -67,18 +57,41 @@ public final class TargetName {
 	 * spelling of a target's number cannot be read where the other is refused.
 	 */
 	public static OptionalInt imageIndex(String name) {
-		if (!name.startsWith(IMAGE_PREFIX)) {
-			return OptionalInt.empty();
+		int parsed = parseSuffixedIndex(name, IMAGE_PREFIX);
+		return parsed >= 0 ? OptionalInt.of(parsed) : OptionalInt.empty();
+	}
+
+	/** Allocation-free check for whether {@code name} is a valid {@code colorimgN} target name. */
+	public static boolean isImageName(String name) {
+		return parseSuffixedIndex(name, IMAGE_PREFIX) >= 0;
+	}
+
+	private static int parseSuffixedIndex(String name, String prefix) {
+		int prefixLen = prefix.length();
+		int len = name.length();
+		int digitCount = len - prefixLen;
+		if (digitCount < 1 || digitCount > 2 || !name.startsWith(prefix)) {
+			return -1;
 		}
 
-		String digits = name.substring(IMAGE_PREFIX.length());
-		if (digits.isEmpty() || digits.length() > 2 || !digits.chars().allMatch(Character::isDigit)) {
-			return OptionalInt.empty();
+		int d0 = name.charAt(prefixLen) - '0';
+		if (d0 < 0 || d0 > 9) {
+			return -1;
 		}
 
-		int index = Integer.parseInt(digits);
+		int index;
+		if (digitCount == 1) {
+			index = d0;
+		} else {
+			int d1 = name.charAt(prefixLen + 1) - '0';
+			if (d1 < 0 || d1 > 9) {
+				return -1;
+			}
 
-		return index < MAX_TARGETS ? OptionalInt.of(index) : OptionalInt.empty();
+			index = d0 * 10 + d1;
+		}
+
+		return index < MAX_TARGETS ? index : -1;
 	}
 
 	/** {@code colortex7} for 7. */

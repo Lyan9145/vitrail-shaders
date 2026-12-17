@@ -39,11 +39,11 @@ public final class EntityIdentifiers {
 
 	private static final long LANE_MASK = 0xFFFFL;
 
-	private static volatile int entity = NONE;
+	private static int entity = NONE;
 
-	private static volatile int blockEntity = NONE;
+	private static int blockEntity = NONE;
 
-	private static volatile int item = NONE;
+	private static int item = NONE;
 
 	private EntityIdentifiers() {
 	}

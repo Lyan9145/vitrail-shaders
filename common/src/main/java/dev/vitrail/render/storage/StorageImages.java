@@ -116,6 +116,8 @@ public final class StorageImages implements AutoCloseable {
 	private volatile Map<String, Bound> bindings = Map.of();
 	private volatile Map<String, Allocated> imagesByName = Map.of();
 	private final Map<String, Bound> typedBindings = new ConcurrentHashMap<>();
+	private boolean hasCleared;
+	private boolean hasMovable;
 	private int lastWidth;
 	private int lastHeight;
 	private boolean laidOut;
@@ -182,7 +184,12 @@ public final class StorageImages implements AutoCloseable {
 	}
 
 	private Bound lookup(String name) {
-		Bound ordinary = this.bindings.get(name);
+		Map<String, Bound> map = this.bindings;
+		if (map.isEmpty()) {
+			return null;
+		}
+
+		Bound ordinary = map.get(name);
 		if (ordinary != null) return ordinary;
 		Bound cached = this.typedBindings.get(name);
 		if (cached != null) return cached;
@@ -202,7 +209,16 @@ public final class StorageImages implements AutoCloseable {
 	private void rebind() {
 		Map<String, Bound> bound = new HashMap<>();
 		Map<String, Allocated> named = new HashMap<>();
+		boolean cleared = false;
+		boolean movable = false;
 		for (Allocated image : this.allocated) {
+			if (image.declared.clear()) {
+				cleared = true;
+			}
+			if (image.scratch != 0L) {
+				movable = true;
+			}
+
 			boolean integer = image.declared.internalFormat().used().integer();
 			bound.putIfAbsent(image.declared.name(), new Bound(image.view, true, integer));
 			image.declared.sampler().ifPresent(sampler ->
@@ -214,6 +230,8 @@ public final class StorageImages implements AutoCloseable {
 		this.bindings = Map.copyOf(bound);
 		this.imagesByName = Map.copyOf(named);
 		this.typedBindings.clear();
+		this.hasCleared = cleared;
+		this.hasMovable = movable;
 	}
 
 	/**
@@ -356,6 +374,10 @@ public final class StorageImages implements AutoCloseable {
 	 * before the shadow map is drawn.
 	 */
 	public void clearMarked(CommandEncoder encoder) {
+		if (!this.hasCleared) {
+			return;
+		}
+
 		GpuRecording.endPass(encoder);
 		VkCommandBuffer commands = commands(encoder);
 		if (commands == null) {
@@ -470,7 +492,7 @@ public final class StorageImages implements AutoCloseable {
 	 * same frame, and a stale identity there blocks light where an emptied one would leak it.
 	 */
 	public void reanchor(CommandEncoder encoder, int dx, int dy, int dz) {
-		if (dx == 0 && dy == 0 && dz == 0) {
+		if (!this.hasMovable || (dx == 0 && dy == 0 && dz == 0)) {
 			return;
 		}
 
@@ -482,6 +504,7 @@ public final class StorageImages implements AutoCloseable {
 
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			GpuRecording.beforeTransfer(commands, stack);
+			boolean copiedToScratch = false;
 			for (Allocated image : this.allocated) {
 				if (image.scratch == 0L) {
 					continue;
@@ -497,30 +520,32 @@ public final class StorageImages implements AutoCloseable {
 					continue;
 				}
 
-				move(commands, stack, image, dx, dy, dz);
+				copyToScratch(commands, stack, image, dx, dy, dz);
+				copiedToScratch = true;
+			}
+
+			if (copiedToScratch) {
+				GpuRecording.betweenTransfers(commands, stack);
+				for (Allocated image : this.allocated) {
+					if (image.scratch == 0L) {
+						continue;
+					}
+
+					if (Math.abs(dx) >= image.width || Math.abs(dy) >= image.height
+							|| Math.abs(dz) >= image.depth) {
+						continue;
+					}
+
+					copyFromScratch(commands, stack, image, dx, dy, dz);
+				}
 			}
 
 			GpuRecording.afterTransfer(commands, stack);
 		}
 	}
 
-	/**
-	 * The move itself, in two copies through the image's own scratch because Vulkan leaves a copy
-	 * whose source and destination regions overlap undefined, and a shift of one plane overlaps
-	 * everywhere.
-	 * <p>
-	 * Both copies carry the SAME region, the one the second reads, and the scratch keeps whatever an
-	 * earlier move left outside it: no reader of any kind ever names the scratch, so a texel there
-	 * that the second copy will not read is a texel the first one has no reason to write. That is
-	 * {@code |d|} planes an axis, a plane at a walking pace and a large part of the volume at speed.
-	 */
-	private static void move(VkCommandBuffer commands, MemoryStack stack, Allocated image,
+	private static void copyToScratch(VkCommandBuffer commands, MemoryStack stack, Allocated image,
 			int dx, int dy, int dz) {
-		// The reader wants index p to hold what index p + d holds, d being the blocks the camera has
-		// crossed since the write: so the source starts d planes in where the camera moved forward,
-		// and the destination does where it moved back. Written once and used by both copies, which
-		// is what makes the pair agree by construction rather than by two readings of the same
-		// arithmetic.
 		int fromX = Math.max(dx, 0);
 		int fromY = Math.max(dy, 0);
 		int fromZ = Math.max(dz, 0);
@@ -536,8 +561,16 @@ public final class StorageImages implements AutoCloseable {
 		carried.extent().set(spanX, spanY, spanZ);
 		VK12.vkCmdCopyImage(commands, image.image, VK12.VK_IMAGE_LAYOUT_GENERAL,
 				image.scratch, VK12.VK_IMAGE_LAYOUT_GENERAL, kept);
+	}
 
-		GpuRecording.betweenTransfers(commands, stack);
+	private static void copyFromScratch(VkCommandBuffer commands, MemoryStack stack, Allocated image,
+			int dx, int dy, int dz) {
+		int fromX = Math.max(dx, 0);
+		int fromY = Math.max(dy, 0);
+		int fromZ = Math.max(dz, 0);
+		int spanX = image.width - Math.abs(dx);
+		int spanY = image.height - Math.abs(dy);
+		int spanZ = image.depth - Math.abs(dz);
 
 		VkImageCopy.Buffer shifted = VkImageCopy.calloc(1, stack);
 		VkImageCopy region = shifted.get(0);
@@ -572,44 +605,45 @@ public final class StorageImages implements AutoCloseable {
 		}
 
 		List<Allocated> born = new ArrayList<>();
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			for (Allocated image : this.allocated) {
-				// Only the images created since the last pass here. An UNDEFINED transition
-				// DISCARDS contents, so re-running it over a surviving absolute volume on a
-				// window resize would throw away the floodfill the frames carry forward.
-				if (image.laidOut) {
-					continue;
-				}
-
+		int barrierCount = 0;
+		for (Allocated image : this.allocated) {
+			if (!image.laidOut) {
 				image.laidOut = true;
 				born.add(image);
-				// The scratch beside its image and in the same breath: it is a transfer end of the
-				// same volume, so it has to leave UNDEFINED before the first copy names it, and a
-				// copy is the only thing that ever will.
-				int count = image.scratch == 0L ? 1 : 2;
-				VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(count, stack)
-						.sType$Default();
-				for (int at = 0; at < count; at++) {
-					VkImageMemoryBarrier barrier = barriers.get(at);
-					barrier.sType$Default();
-					barrier.oldLayout(VK12.VK_IMAGE_LAYOUT_UNDEFINED);
-					barrier.newLayout(VK12.VK_IMAGE_LAYOUT_GENERAL);
-					barrier.srcAccessMask(0);
-					barrier.dstAccessMask(VK12.VK_ACCESS_SHADER_READ_BIT
-							| VK12.VK_ACCESS_SHADER_WRITE_BIT
-							| VK12.VK_ACCESS_TRANSFER_WRITE_BIT
-							| VK12.VK_ACCESS_TRANSFER_READ_BIT);
-					barrier.srcQueueFamilyIndex(VK12.VK_QUEUE_FAMILY_IGNORED);
-					barrier.dstQueueFamilyIndex(VK12.VK_QUEUE_FAMILY_IGNORED);
-					barrier.image(at == 0 ? image.image : image.scratch);
-					barrier.subresourceRange().set(VK12.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
+				barrierCount += image.scratch == 0L ? 1 : 2;
+			}
+		}
+
+		if (barrierCount > 0) {
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(barrierCount, stack);
+				int cursor = 0;
+				for (Allocated image : born) {
+					int count = image.scratch == 0L ? 1 : 2;
+					for (int at = 0; at < count; at++) {
+						VkImageMemoryBarrier barrier = barriers.get(cursor++);
+						barrier.sType$Default();
+						barrier.oldLayout(VK12.VK_IMAGE_LAYOUT_UNDEFINED);
+						barrier.newLayout(VK12.VK_IMAGE_LAYOUT_GENERAL);
+						barrier.srcAccessMask(0);
+						barrier.dstAccessMask(VK12.VK_ACCESS_SHADER_READ_BIT
+								| VK12.VK_ACCESS_SHADER_WRITE_BIT
+								| VK12.VK_ACCESS_TRANSFER_WRITE_BIT
+								| VK12.VK_ACCESS_TRANSFER_READ_BIT);
+						barrier.srcQueueFamilyIndex(VK12.VK_QUEUE_FAMILY_IGNORED);
+						barrier.dstQueueFamilyIndex(VK12.VK_QUEUE_FAMILY_IGNORED);
+						barrier.image(at == 0 ? image.image : image.scratch);
+						barrier.subresourceRange().set(VK12.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
+					}
 				}
 
 				VK12.vkCmdPipelineBarrier(commands, VK12.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-						VK12.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, null, barriers);
+						VK12.VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT
+								| VK12.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+								| VK12.VK_PIPELINE_STAGE_TRANSFER_BIT,
+						0, null, null, barriers);
+				clearBornImages(commands, stack, born);
 			}
-
-			clearBornImages(commands, stack, born);
 		}
 
 		this.laidOut = true;

@@ -11,7 +11,7 @@ import dev.vitrail.Vitrail;
 import com.mojang.blaze3d.GpuDeviceLossException;
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.shaders.ShaderSource;
@@ -101,126 +101,53 @@ final class DlssPass {
 			""";
 
 	/**
-	 * One image read upside down, which is the swapchain's orientation, scaled per channel: the
-	 * motion vectors have their vertical component turned round with the rows they describe.
+	 * Copies DLSS's upscaled picture into the game's colour target and, in the same pass, writes its
+	 * vertically flipped copy for frame generation's hudless input. Halves window-resolution colour
+	 * passes and eliminates one full framebuffer barrier on every frame-generated frame.
 	 */
-	private static String flip(String type, String swizzle, String scale) {
-		return """
-				#version 460 core
-
-				uniform sampler2D InSampler;
-
-				layout(location = 0) out %s ofFragData0;
-
-				void main() {
-					ivec2 size = textureSize(InSampler, 0);
-					ivec2 here = ivec2(gl_FragCoord.xy);
-					ofFragData0 = texelFetch(InSampler, ivec2(here.x, size.y - 1 - here.y), 0).%s * %s;
-				}
-				""".formatted(type, swizzle, scale);
-	}
-
-	/** A flip into one format, with the latch a refusal raises. */
-	private static final class Flip {
-
-		private final Identifier fragment;
-		private final String source;
-		private final GpuFormat format;
-		private RenderPipeline pipeline;
-		private boolean refused;
-
-		private Flip(String name, String source, GpuFormat format) {
-			this.fragment = Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "dlss/" + name);
-			this.source = source;
-			this.format = format;
-		}
-
-		private RenderPipeline get(GpuDevice device) {
-			if (this.refused) {
-				return null;
-			}
-
-			if (this.pipeline == null) {
-				RenderPipeline.Builder builder = RenderPipeline.builder()
-						.withLocation(Identifier.fromNamespaceAndPath(Vitrail.MOD_ID,
-								"pipeline/" + this.fragment.getPath().replace('/', '_')))
-						.withVertexShader(VERTEX_ID)
-						.withFragmentShader(this.fragment)
-						.withBindGroupLayout(BindGroupLayouts.GLOBALS)
-						.withBindGroupLayout(GraphicsApi.samplers(SAMPLER))
-						.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
-						.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
-						.withCull(false);
-				GraphicsApi.withColorTarget(builder, Optional.empty(), this.format,
-						ColorTargetState.WRITE_ALL);
-				this.pipeline = builder.build();
-			}
-
-			try {
-				if (GraphicsApi.valid(GraphicsApi.compile(device, this.pipeline, SOURCE))) {
-					return this.pipeline;
-				}
-			} catch (GpuDeviceLossException e) {
-				throw e;
-			} catch (RuntimeException e) {
-				Vitrail.logger().error("The {} pass of frame generation did not compile",
-						this.fragment.getPath(), e);
-			}
-
-			this.refused = true;
-			this.pipeline = null;
-
-			return null;
-		}
-	}
-
-	private static final Flip FLIP_COLOUR = new Flip("flip_colour",
-			flip("vec4", "rgba", "vec4(1.0)"), GpuFormat.RGBA8_UNORM);
-	private static final Flip FLIP_DEPTH = new Flip("flip_depth",
-			flip("float", "r", "1.0"), GpuFormat.R32_FLOAT);
-	private static final Flip FLIP_VECTORS = new Flip("flip_vectors",
-			flip("vec2", "rg", "vec2(1.0, -1.0)"), GpuFormat.RG16_FLOAT);
-
-	/**
-	 * The depth DLSS is handed while the pack draws the hand: the opaque depth, with the hand's own
-	 * pixels put at the near plane. The hand is drawn through a volume of its own whose depths sit in
-	 * a band in the middle of the range, so as the pack stores them the hand is not in front of
-	 * anything, and DLSS, which finds the pixels the hand has just uncovered by a jump in depth, did
-	 * not find them: their history was the hand, and the hand's colour trailed behind it across the
-	 * world, the faster the player moved the longer. Forward depth, so the near plane is nought.
-	 */
-	private static final String HAND_DEPTH = """
+	private static final String COPY_AND_FLIP_COLOUR = """
 			#version 460 core
 
-			uniform sampler2D DepthSampler;
-			uniform sampler2D HandlessSampler;
+			uniform sampler2D InSampler;
 
-			layout(location = 0) out float ofFragData0;
+			layout(location = 0) out vec4 ofFragData0;
+			layout(location = 1) out vec4 ofFragData1;
 
 			void main() {
+				ivec2 size = textureSize(InSampler, 0);
 				ivec2 here = ivec2(gl_FragCoord.xy);
-				float depth = texelFetch(DepthSampler, here, 0).r;
-				ofFragData0 = depth != texelFetch(HandlessSampler, here, 0).r ? 0.0 : depth;
+				ofFragData0 = vec4(texelFetch(InSampler, here, 0).rgb, 1.0);
+				ofFragData1 = vec4(texelFetch(InSampler, ivec2(here.x, size.y - 1 - here.y), 0).rgb, 1.0);
 			}
 			""";
 
 	/**
-	 * DLSS's bias towards the current frame, raised on every pixel of the world whose history is the
-	 * hand, and on the hand itself by {@code hand.bias}. The hand's history is wrong whenever it moves
-	 * on its own, swaying behind the camera or swinging, because that animation is in its model and in
-	 * no matrix its motion can be rebuilt from; at a render scale under a hundred DLSS leans on history
-	 * hard enough for that to show as a ghost, and the bias is what stops it leaning there.
-	 * <p>
-	 * <strong>Found by following each pixel's own vector, not by a band of a fixed width.</strong>
-	 * The history of a pixel is read where its motion vector points. The hand is held to the screen,
-	 * so where it covers now is where it covered then, give or take the bob the small neighbourhood
-	 * below allows for; a vector that lands on it means the history there is the hand. Walking
-	 * forward, the world streams out of the centre past the hand fastest at the hand's own corner,
-	 * so the pixels it uncovers in one frame run far wider than any fixed band, and a band let the
-	 * hand's colour through to drift outward with the world. The neighbourhood of the pixel itself is
-	 * kept as well, for the edge where nothing moves at all.
+	 * Vertically flips opaque depth and motion vectors (negating the vertical motion component) for
+	 * frame generation in a single MRT pass instead of two separate render passes.
 	 */
-	private static final String HAND_MASK = """
+	private static final String FLIP_GEOMETRY = """
+			#version 460 core
+
+			uniform sampler2D DepthSampler;
+			uniform sampler2D MotionSampler;
+
+			layout(location = 0) out float ofFragData0;
+			layout(location = 1) out vec2 ofFragData1;
+
+			void main() {
+				ivec2 size = textureSize(DepthSampler, 0);
+				ivec2 here = ivec2(gl_FragCoord.xy);
+				ivec2 flipped = ivec2(here.x, size.y - 1 - here.y);
+				ofFragData0 = texelFetch(DepthSampler, flipped, 0).r;
+				ofFragData1 = texelFetch(MotionSampler, flipped, 0).rg * vec2(1.0, -1.0);
+			}
+			""";
+
+	/**
+	 * Computes both the hand-aware depth (near plane on hand pixels) and DLSS's current-colour bias
+	 * mask in a single MRT pass, avoiding a second render pass and duplicate depth fetches.
+	 */
+	private static final String HAND_INPUTS = """
 			#version 460 core
 
 			uniform sampler2D DepthSampler;
@@ -228,6 +155,7 @@ final class DlssPass {
 			uniform sampler2D MotionSampler;
 
 			layout(location = 0) out float ofFragData0;
+			layout(location = 1) out float ofFragData1;
 
 			bool hand(ivec2 at, ivec2 last) {
 				ivec2 clamped = clamp(at, ivec2(0), last);
@@ -238,15 +166,22 @@ final class DlssPass {
 			void main() {
 				ivec2 last = textureSize(DepthSampler, 0) - 1;
 				ivec2 here = ivec2(gl_FragCoord.xy);
+				float depth = texelFetch(DepthSampler, here, 0).r;
+				bool isHand = depth != texelFetch(HandlessSampler, here, 0).r;
+				ofFragData0 = isHand ? 0.0 : depth;
+
 				float bias = 0.0;
-				if (hand(here, last)) {
+				if (isHand) {
 					bias = HAND_BIAS;
 				} else {
 					vec2 vector = texelFetch(MotionSampler, here, 0).rg;
 					ivec2 was = ivec2(floor(gl_FragCoord.xy + vector));
+					bool moved = was.x != here.x || was.y != here.y;
 					for (int y = -2; y <= 2 && bias == 0.0; y += 2) {
 						for (int x = -2; x <= 2; x += 2) {
-							if (hand(was + ivec2(x, y), last) || hand(here + ivec2(x, y), last)) {
+							ivec2 off = ivec2(x, y);
+							if ((moved && hand(was + off, last))
+									|| ((x != 0 || y != 0) && hand(here + off, last))) {
 								bias = 1.0;
 								break;
 							}
@@ -254,25 +189,25 @@ final class DlssPass {
 					}
 				}
 
-				ofFragData0 = bias;
+				ofFragData1 = bias;
 			}
 			""";
 
-	/** A pass over the opaque depth, the depth without the hand and maybe the vectors, into one format. */
+	/** A pass over one or more samplers writing one or two colour attachments. */
 	private static final class HandPass {
 
 		private final Identifier fragment;
 		private final Supplier<String> source;
-		private final GpuFormat format;
+		private final GpuFormat[] formats;
 		private final String[] samplers;
 		private RenderPipeline pipeline;
 		private boolean refused;
 
-		private HandPass(String name, Supplier<String> source, GpuFormat format,
+		private HandPass(String name, Supplier<String> source, GpuFormat[] formats,
 				String... samplers) {
 			this.fragment = Identifier.fromNamespaceAndPath(Vitrail.MOD_ID, "dlss/" + name);
 			this.source = source;
-			this.format = format;
+			this.formats = formats;
 			this.samplers = samplers;
 		}
 
@@ -292,8 +227,11 @@ final class DlssPass {
 						.withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
 						.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
 						.withCull(false);
-				GraphicsApi.withColorTarget(builder, Optional.empty(), this.format,
-						ColorTargetState.WRITE_ALL);
+				for (int slot = 0; slot < this.formats.length; slot++) {
+					GraphicsApi.withColorTarget(builder, slot, Optional.empty(), this.formats[slot],
+							ColorTargetState.WRITE_ALL);
+				}
+
 				this.pipeline = builder.build();
 			}
 
@@ -317,12 +255,7 @@ final class DlssPass {
 	/**
 	 * What frame generation is told is interface, in the swapchain's orientation and at its size:
 	 * every pixel the interface drew over the picture, found as a difference from the copy taken
-	 * before it was drawn, and the hand with a pixel of margin. Generated frames take those pixels
-	 * from the rendered frame instead of interpolating them, which is the right answer for a hand
-	 * held to the screen; interpolated, its colour was carried into the world rushing past it.
-	 * Telling it the interface is not optional once anything is told: with an alpha tagged, frame
-	 * generation reads it instead of finding the interface itself, and a hotbar left out of it would
-	 * be warped with the world behind it.
+	 * before it was drawn, and the hand with a pixel of margin.
 	 */
 	private static final String UI_ALPHA = """
 			#version 460 core
@@ -346,19 +279,39 @@ final class DlssPass {
 				ivec2 stored = ivec2(here.x, size.y - 1 - here.y);
 				bool drawnOver = texelFetch(FinalSampler, stored, 0) != texelFetch(HudlessSampler, here, 0);
 
-				ivec2 render = textureSize(DepthSampler, 0);
-				ivec2 at = ivec2((vec2(stored) + 0.5) * vec2(render) / vec2(size));
 				bool held = false;
-				for (int y = -1; y <= 1 && !held; y++) {
-					for (int x = -1; x <= 1; x++) {
-						if (hand(at + ivec2(x, y), render - 1)) {
-							held = true;
-							break;
+				if (!drawnOver) {
+					ivec2 render = textureSize(DepthSampler, 0);
+					ivec2 at = ivec2((vec2(stored) + 0.5) * vec2(render) / vec2(size));
+					for (int y = -1; y <= 1 && !held; y++) {
+						for (int x = -1; x <= 1; x++) {
+							if (hand(at + ivec2(x, y), render - 1)) {
+								held = true;
+								break;
+							}
 						}
 					}
 				}
 
 				ofFragData0 = drawnOver || held ? 1.0 : 0.0;
+			}
+			""";
+
+	/** Interface-only alpha variant used when no hand was drawn this frame, skipping depth fetches. */
+	private static final String UI_ALPHA_ONLY = """
+			#version 460 core
+
+			uniform sampler2D FinalSampler;
+			uniform sampler2D HudlessSampler;
+
+			layout(location = 0) out float ofFragData0;
+
+			void main() {
+				ivec2 size = textureSize(FinalSampler, 0);
+				ivec2 here = ivec2(gl_FragCoord.xy);
+				ivec2 stored = ivec2(here.x, size.y - 1 - here.y);
+				ofFragData0 = texelFetch(FinalSampler, stored, 0) != texelFetch(HudlessSampler, here, 0)
+						? 1.0 : 0.0;
 			}
 			""";
 
@@ -369,29 +322,38 @@ final class DlssPass {
 	private static final String HANDLESS_SAMPLER = "HandlessSampler";
 	private static final String MOTION_SAMPLER = "MotionSampler";
 
-	private static final HandPass HAND_DEPTH_PASS = new HandPass("hand_depth", () -> HAND_DEPTH,
-			GpuFormat.R32_FLOAT, DEPTH_SAMPLER, HANDLESS_SAMPLER);
+	private static final HandPass COPY_AND_FLIP_PASS = new HandPass("copy_and_flip",
+			() -> COPY_AND_FLIP_COLOUR,
+			new GpuFormat[] {GpuFormat.RGBA8_UNORM, GpuFormat.RGBA8_UNORM}, SAMPLER);
+	private static final HandPass FLIP_GEOMETRY_PASS = new HandPass("flip_geometry",
+			() -> FLIP_GEOMETRY,
+			new GpuFormat[] {GpuFormat.R32_FLOAT, GpuFormat.RG16_FLOAT},
+			DEPTH_SAMPLER, MOTION_SAMPLER);
 	// The hand's bias is baked into the source when the pass is compiled, the settings file having
 	// been read once at startup.
-	private static final HandPass HAND_MASK_PASS = new HandPass("hand_mask",
-			() -> HAND_MASK.replace("HAND_BIAS",
+	private static final HandPass HAND_INPUTS_PASS = new HandPass("hand_inputs",
+			() -> HAND_INPUTS.replace("HAND_BIAS",
 					String.format(Locale.ROOT, "%.3f", DlssSettings.handBias())),
-			GpuFormat.R8_UNORM, DEPTH_SAMPLER, HANDLESS_SAMPLER, MOTION_SAMPLER);
+			new GpuFormat[] {GpuFormat.R32_FLOAT, GpuFormat.R8_UNORM},
+			DEPTH_SAMPLER, HANDLESS_SAMPLER, MOTION_SAMPLER);
 	private static final HandPass UI_ALPHA_PASS = new HandPass("ui_alpha", () -> UI_ALPHA,
-			GpuFormat.R8_UNORM, FINAL_SAMPLER, HUDLESS_SAMPLER, DEPTH_SAMPLER, HANDLESS_SAMPLER);
+			new GpuFormat[] {GpuFormat.R8_UNORM},
+			FINAL_SAMPLER, HUDLESS_SAMPLER, DEPTH_SAMPLER, HANDLESS_SAMPLER);
+	private static final HandPass UI_ALPHA_ONLY_PASS = new HandPass("ui_alpha_only",
+			() -> UI_ALPHA_ONLY, new GpuFormat[] {GpuFormat.R8_UNORM},
+			FINAL_SAMPLER, HUDLESS_SAMPLER);
+
+	private static final HandPass[] ALL_PASSES = {
+			COPY_AND_FLIP_PASS, FLIP_GEOMETRY_PASS, HAND_INPUTS_PASS,
+			UI_ALPHA_PASS, UI_ALPHA_ONLY_PASS
+	};
 
 	private static final ShaderSource SOURCE = GraphicsApi.source((id, type) -> {
 		if (type == ShaderType.VERTEX) {
 			return VERTEX_ID.equals(id) ? VERTEX : null;
 		}
 
-		for (Flip flip : new Flip[] {FLIP_COLOUR, FLIP_DEPTH, FLIP_VECTORS}) {
-			if (flip.fragment.equals(id)) {
-				return flip.source;
-			}
-		}
-
-		for (HandPass pass : new HandPass[] {HAND_DEPTH_PASS, HAND_MASK_PASS, UI_ALPHA_PASS}) {
+		for (HandPass pass : ALL_PASSES) {
 			if (pass.fragment.equals(id)) {
 				return pass.source.get();
 			}
@@ -444,7 +406,7 @@ final class DlssPass {
 	 *
 	 * @param world the scaled world's colour, finished
 	 */
-	GpuTextureView upscale(CommandEncoder encoder, GpuDevice device, GpuBuffer quad,
+	GpuTextureView upscale(CommandEncoder encoder, GpuDevice device, GpuBufferSlice quad,
 			GpuTextureView world, int renderWidth, int renderHeight, int outputWidth,
 			int outputHeight) {
 		GpuTextureView depth = PackChain.opaqueDepth();
@@ -547,14 +509,14 @@ final class DlssPass {
 	}
 
 	/**
-	 * Hands frame generation this frame's inputs, turned over into the swapchain's orientation, on
-	 * viewport nought. Runs after the upscaled world has reached the game's colour target and before
-	 * the interface is drawn onto it, which is what makes that target the picture without the
-	 * interface. Answers whether the inputs were tagged.
+	 * Copies DLSS's upscaled picture onto the game's colour target and, in the same pass, prepares
+	 * and tags frame generation's turned-over inputs on viewport nought. Returns {@code true} when
+	 * BOTH the copy onto {@code mainColor} and frame-generation tagging succeeded (or false if the
+	 * caller still needs to copy {@code upscaled} onto {@code mainColor} itself).
 	 */
-	boolean tagFrameGeneration(CommandEncoder encoder, GpuDevice device, GpuBuffer quad,
-			GpuTextureView picture, int renderWidth, int renderHeight, int outputWidth,
-			int outputHeight) {
+	boolean presentAndTagFrameGeneration(CommandEncoder encoder, GpuDevice device,
+			GpuBufferSlice quad, GpuTextureView upscaled, GpuTextureView mainColor,
+			int renderWidth, int renderHeight, int outputWidth, int outputHeight) {
 		GpuTextureView depth = this.frameDepth;
 		GpuTextureView vectors = PackChain.motionVectors();
 		PackValues values = PackChain.frameValues();
@@ -563,10 +525,9 @@ final class DlssPass {
 			return false;
 		}
 
-		RenderPipeline colour = FLIP_COLOUR.get(device);
-		RenderPipeline depthFlip = FLIP_DEPTH.get(device);
-		RenderPipeline vectorFlip = FLIP_VECTORS.get(device);
-		if (colour == null || depthFlip == null || vectorFlip == null) {
+		RenderPipeline copyFlip = COPY_AND_FLIP_PASS.get(device);
+		RenderPipeline geomFlip = FLIP_GEOMETRY_PASS.get(device);
+		if (copyFlip == null || geomFlip == null) {
 			return false;
 		}
 
@@ -578,9 +539,30 @@ final class DlssPass {
 			this.hudless = sized(this.hudless, "Vitrail frame generation picture",
 					GpuFormat.RGBA8_UNORM, outputWidth, outputHeight);
 
-			draw(encoder, quad, depthFlip, depth, this.flippedDepth.view());
-			draw(encoder, quad, vectorFlip, vectors, this.flippedVectors.view());
-			draw(encoder, quad, colour, picture, this.hudless.view());
+			try (RenderPass pass = encoder.createRenderPass(PassDescriptor.create(() -> LABEL)
+					.withColorAttachment(this.flippedDepth.view())
+					.withColorAttachment(this.flippedVectors.view())
+					.build())) {
+				GraphicsApi.setPipeline(pass, geomFlip);
+				RenderSystem.bindDefaultUniforms(pass);
+				pass.setVertexBuffer(0, quad);
+				var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+				GraphicsApi.bindTexture(pass, DEPTH_SAMPLER, depth, sampler);
+				GraphicsApi.bindTexture(pass, MOTION_SAMPLER, vectors, sampler);
+				pass.draw(VERTICES, 1, 0, 0);
+			}
+
+			try (RenderPass pass = encoder.createRenderPass(PassDescriptor.create(() -> LABEL)
+					.withColorAttachment(mainColor)
+					.withColorAttachment(this.hudless.view())
+					.build())) {
+				GraphicsApi.setPipeline(pass, copyFlip);
+				RenderSystem.bindDefaultUniforms(pass);
+				pass.setVertexBuffer(0, quad);
+				GraphicsApi.bindTexture(pass, SAMPLER, upscaled,
+						RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+				pass.draw(VERTICES, 1, 0, 0);
+			}
 
 			long token = DlssUpscaling.frameToken();
 			// The same matrices the upscale was handed, turned over into the swapchain's rows.
@@ -589,7 +571,8 @@ final class DlssPass {
 					values.view().far(), true, renderWidth, renderHeight, false);
 			if (result != 0) {
 				Vitrail.logger().error("slSetConstants for frame generation answered {}", result);
-				return false;
+				DlssFrameGeneration.frame(false);
+				return true;
 			}
 
 			if (D3D12DlssInterop.active()) {
@@ -610,11 +593,13 @@ final class DlssPass {
 
 			if (result != 0) {
 				Vitrail.logger().error("slSetTagForFrame for frame generation answered {}", result);
-				return false;
+				DlssFrameGeneration.frame(false);
+				return true;
 			}
 
 			this.generationTagged = true;
 			this.generationToken = token;
+			DlssFrameGeneration.frame(true);
 
 			return true;
 		} catch (GpuDeviceLossException e) {
@@ -656,17 +641,18 @@ final class DlssPass {
 	 *
 	 * @param picture the game's colour target as it will be presented, interface included
 	 */
-	void tagInterface(CommandEncoder encoder, GpuDevice device, GpuBuffer quad,
+	void tagInterface(CommandEncoder encoder, GpuDevice device, GpuBufferSlice quad,
 			GpuTextureView picture) {
 		boolean tagged = this.generationTagged;
 		this.generationTagged = false;
 		GpuTextureView depth = PackChain.opaqueDepth();
 		GpuTextureView handless = PackChain.handlessDepth();
-		if (!tagged || this.hudless == null || picture == null || quad == null || depth == null) {
+		if (!tagged || this.hudless == null || picture == null || quad == null) {
 			return;
 		}
 
-		RenderPipeline pipeline = UI_ALPHA_PASS.get(device);
+		boolean hasHand = handless != null && depth != null;
+		RenderPipeline pipeline = hasHand ? UI_ALPHA_PASS.get(device) : UI_ALPHA_ONLY_PASS.get(device);
 		if (pipeline == null) {
 			return;
 		}
@@ -674,12 +660,21 @@ final class DlssPass {
 		try {
 			this.interfaceAlpha = sized(this.interfaceAlpha, "Vitrail frame generation interface",
 					GpuFormat.R8_UNORM, this.hudless.width(), this.hudless.height());
-			// Without a hand this frame the depth stands in for the image without it, so no pixel is
-			// taken for the hand and the alpha is the interface alone.
-			drawWith(encoder, quad, pipeline, this.interfaceAlpha.view(),
-					new String[] {FINAL_SAMPLER, HUDLESS_SAMPLER, DEPTH_SAMPLER, HANDLESS_SAMPLER},
-					new GpuTextureView[] {picture, this.hudless.view(), depth,
-							handless == null ? depth : handless});
+			try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL,
+					this.interfaceAlpha.view(), Optional.empty())) {
+				GraphicsApi.setPipeline(pass, pipeline);
+				RenderSystem.bindDefaultUniforms(pass);
+				pass.setVertexBuffer(0, quad);
+				var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+				GraphicsApi.bindTexture(pass, FINAL_SAMPLER, picture, sampler);
+				GraphicsApi.bindTexture(pass, HUDLESS_SAMPLER, this.hudless.view(), sampler);
+				if (hasHand) {
+					GraphicsApi.bindTexture(pass, DEPTH_SAMPLER, depth, sampler);
+					GraphicsApi.bindTexture(pass, HANDLESS_SAMPLER, handless, sampler);
+				}
+
+				pass.draw(VERTICES, 1, 0, 0);
+			}
 
 			int result;
 			if (D3D12DlssInterop.active()) {
@@ -706,42 +701,24 @@ final class DlssPass {
 		}
 	}
 
-	private static void drawWith(CommandEncoder encoder, GpuBuffer quad, RenderPipeline pipeline,
-			GpuTextureView into, String[] names, GpuTextureView[] views) {
-		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
-				Optional.empty())) {
-			GraphicsApi.setPipeline(pass, pipeline);
-			RenderSystem.bindDefaultUniforms(pass);
-			pass.setVertexBuffer(0, quad.slice());
-			for (int i = 0; i < names.length; i++) {
-				GraphicsApi.bindTexture(pass, names[i], views[i],
-						RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-			}
-
-			pass.draw(VERTICES, 1, 0, 0);
-		}
-	}
-
 	/** The frame DLSS did not run on, so the next one it runs on starts without history. */
 	void skipped() {
 		this.evaluatedLastFrame = false;
 	}
 
 	/**
-	 * Draws the hand-aware depth and the bias band, and answers the band, or null on a frame the
-	 * pack draws no hand, or when either pass would not compile, in which case DLSS is handed the
-	 * opaque depth as it is and no band.
+	 * Draws the hand-aware depth and the bias band in a single MRT pass, and answers the band, or
+	 * null on a frame the pack draws no hand or when the pass would not compile.
 	 */
-	private GpuTextureView handInputs(CommandEncoder encoder, GpuDevice device, GpuBuffer quad,
+	private GpuTextureView handInputs(CommandEncoder encoder, GpuDevice device, GpuBufferSlice quad,
 			GpuTextureView depth, GpuTextureView vectors, int width, int height) {
 		GpuTextureView handless = PackChain.handlessDepth();
 		if (handless == null || quad == null) {
 			return null;
 		}
 
-		RenderPipeline depthPass = HAND_DEPTH_PASS.get(device);
-		RenderPipeline maskPass = HAND_MASK_PASS.get(device);
-		if (depthPass == null || maskPass == null) {
+		RenderPipeline handPass = HAND_INPUTS_PASS.get(device);
+		if (handPass == null) {
 			return null;
 		}
 
@@ -749,31 +726,21 @@ final class DlssPass {
 				height);
 		this.handMask = sized(this.handMask, "Vitrail DLSS hand band", GpuFormat.R8_UNORM, width,
 				height);
-		drawHand(encoder, quad, depthPass, depth, handless, null, this.handDepth.view());
-		drawHand(encoder, quad, maskPass, depth, handless, vectors, this.handMask.view());
-
-		return this.handMask.view();
-	}
-
-	private static void drawHand(CommandEncoder encoder, GpuBuffer quad, RenderPipeline pipeline,
-			GpuTextureView depth, GpuTextureView handless, GpuTextureView vectors,
-			GpuTextureView into) {
-		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
-				Optional.empty())) {
-			GraphicsApi.setPipeline(pass, pipeline);
+		try (RenderPass pass = encoder.createRenderPass(PassDescriptor.create(() -> LABEL)
+				.withColorAttachment(this.handDepth.view())
+				.withColorAttachment(this.handMask.view())
+				.build())) {
+			GraphicsApi.setPipeline(pass, handPass);
 			RenderSystem.bindDefaultUniforms(pass);
-			pass.setVertexBuffer(0, quad.slice());
-			GraphicsApi.bindTexture(pass, DEPTH_SAMPLER, depth,
-					RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-			GraphicsApi.bindTexture(pass, HANDLESS_SAMPLER, handless,
-					RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-			if (vectors != null) {
-				GraphicsApi.bindTexture(pass, MOTION_SAMPLER, vectors,
-						RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-			}
-
+			pass.setVertexBuffer(0, quad);
+			var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+			GraphicsApi.bindTexture(pass, DEPTH_SAMPLER, depth, sampler);
+			GraphicsApi.bindTexture(pass, HANDLESS_SAMPLER, handless, sampler);
+			GraphicsApi.bindTexture(pass, MOTION_SAMPLER, vectors, sampler);
 			pass.draw(VERTICES, 1, 0, 0);
 		}
+
+		return this.handMask.view();
 	}
 
 	private GpuTextureView fail(String why) {
@@ -855,19 +822,6 @@ final class DlssPass {
 				(VulkanCommandEncoder) ((CommandEncoderAccessor) encoder).vitrail$backend();
 
 		return ((VulkanCommandEncoderAccessor) backend).vitrail$commandBuffer();
-	}
-
-	private static void draw(CommandEncoder encoder, GpuBuffer quad, RenderPipeline pipeline,
-			GpuTextureView from, GpuTextureView into) {
-		try (RenderPass pass = GraphicsApi.createRenderPass(encoder, () -> LABEL, into,
-				Optional.empty())) {
-			GraphicsApi.setPipeline(pass, pipeline);
-			RenderSystem.bindDefaultUniforms(pass);
-			pass.setVertexBuffer(0, quad.slice());
-			GraphicsApi.bindTexture(pass, SAMPLER, from,
-					RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-			pass.draw(VERTICES, 1, 0, 0);
-		}
 	}
 
 	/** Describes a view into a tag slot from its Vulkan handles, which is what Streamline is handed. */

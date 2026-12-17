@@ -142,6 +142,12 @@ final class PackPass {
 	/** The targets of {@link #lodReads}, for the binding to answer one name at a time. */
 	private final Set<Integer> lodTargets;
 
+	/** Precomputed per-sampler metadata so bindSamplers does zero string/map/boxing work per frame. */
+	private final int[] colourImageIndices;
+	private final boolean[] shadowWithoutTranslucents;
+	private final boolean[] isLodTarget;
+	private final FilterMode[] customFilters;
+
 	/**
 	 * The schedule's step for this pass, or null where the schedule names none, for the computes
 	 * hanging off it. Settled here because the schedule answers by walking its steps and
@@ -232,6 +238,23 @@ final class PackPass {
 				.toList();
 		this.lodReads = lodReadsOf(program, loaded, targets);
 		this.lodTargets = this.lodReads.stream().map(LodRead::target).collect(Collectors.toSet());
+		int samplerCount = this.samplers.size();
+		this.colourImageIndices = new int[samplerCount];
+		this.shadowWithoutTranslucents = new boolean[samplerCount];
+		this.isLodTarget = new boolean[samplerCount];
+		this.customFilters = new FilterMode[samplerCount];
+		for (int at = 0; at < samplerCount; at++) {
+			String name = this.samplers.get(at);
+			SamplerPlan.Binding binding = this.samplerBindings.get(at);
+			this.colourImageIndices[at] = TargetName.imageIndex(name).orElse(-1);
+			this.shadowWithoutTranslucents[at] = binding.kind() == SamplerPlan.Kind.SHADOW_DEPTH
+					&& loaded.samplers().withoutTranslucents(binding.sampler());
+			this.isLodTarget[at] = binding.kind() == SamplerPlan.Kind.COLORTEX
+					&& this.lodTargets.contains(binding.index());
+			this.customFilters[at] = binding.kind() == SamplerPlan.Kind.CUSTOM_IMAGE
+					? customImageFilter(name)
+					: FilterMode.NEAREST;
+		}
 		this.step = targets.schedule().step(program).orElse(null);
 
 		if (this.attachments.size() > MAX_ATTACHMENTS) {
@@ -641,9 +664,9 @@ final class PackPass {
 			// An imageStore from a vertex or fragment stage writes the same half that a compute
 			// hanging off this pass would write. A final has no step, so it uses the frame's
 			// ending side. The descriptor mixins turn this binding into a storage image.
-			var image = TargetName.imageIndex(sampler);
-			if (image.isPresent()) {
-				int index = image.getAsInt();
+			int imgIndex = this.colourImageIndices[at];
+			if (imgIndex >= 0) {
+				int index = imgIndex;
 				TargetSchedule.Side side = this.step == null
 						? (targets.schedule().flippedAtEnd().contains(index)
 								? TargetSchedule.Side.ALT : TargetSchedule.Side.MAIN)
@@ -692,7 +715,7 @@ final class PackPass {
 				// and the light". Black would put the world in its own shadow. In a depth format
 				// first, because a comparison sampler is only defined against one; the RGBA white
 				// stays as the answer of last resort for the frames before the constants exist.
-				case SHADOW_DEPTH -> or(this.loaded.samplers().withoutTranslucents(binding.sampler())
+				case SHADOW_DEPTH -> or(this.shadowWithoutTranslucents[at]
 						? targets.shadow().depthWithoutTranslucents()
 						: targets.shadow().depth(),
 						or(ConstantTextures.farPlaneIfReady(), targets.white()));
@@ -765,38 +788,14 @@ final class PackPass {
 				case COLORTEX -> targets.filter(binding.index());
 				case NOISE, SHADOW_COLOUR -> FilterMode.LINEAR;
 				case SHADOW_DEPTH -> targets.shadow()
-						.depthFilter(this.loaded.samplers().withoutTranslucents(binding.sampler()));
-				case CUSTOM_IMAGE -> customImageFilter(sampler);
+						.depthFilter(this.shadowWithoutTranslucents[at]);
+				case CUSTOM_IMAGE -> this.customFilters[at];
 				default -> FilterMode.NEAREST;
 			};
 
-			// A lod read needs a sampler that may climb past level nought, and that is not the
-			// default: the cache's ordinary samplers stop there, so a lod read would come back with
-			// the base image and a filled chain would look like it had never been written.
-			//
-			// Narrowed to the targets THIS program reads at a lod, which are exactly the chains the
-			// caller filled before this draw, and not to every target that carries one. The two are
-			// not the same set, and the difference is not a detail: a chain is only filled before
-			// its reader, so letting an unrelated read climb one would hand it levels that belong
-			// to an earlier moment of the frame.
-			//
-			// And asked of the surface as well, because the reduction is allowed to fail: its
-			// pipeline may refuse to compile for a format, and then the levels hold whatever the
-			// driver left there. Deciding this at the binding rather than when the pass was built
-			// is what makes the fall back real instead of announced: a chain nothing has written
-			// is read at level nought, which is the image the pack had before there were chains.
-			//
-			// The shadow map's own chain is the other half of this, and it is asked of the map for
-			// the reason the filter is: a pack reading one image through two samplers is a
-			// difference nothing would ever explain. The narrowing above has no equivalent there,
-			// the map's chain being filled once at the tail of the stage that drew it and standing
-			// for the whole frame that follows, so there is no moment of a frame it could belong
-			// to instead.
 			boolean mipmaps = binding.kind() == SamplerPlan.Kind.SHADOW_DEPTH
-					? targets.shadow().depthMipmapped(
-							this.loaded.samplers().withoutTranslucents(binding.sampler()))
-					: surface != null && surface.chainWritten()
-							&& this.lodTargets.contains(binding.index());
+					? targets.shadow().depthMipmapped(this.shadowWithoutTranslucents[at])
+					: surface != null && surface.chainWritten() && this.isLodTarget[at];
 
 			// The noise image repeats and everything else clamps, which is Iris's choice and not a
 			// taste: a pack indexes noisetex with coordinates of its own, in texels and well past

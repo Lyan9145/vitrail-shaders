@@ -612,28 +612,25 @@ final class ColorTargets {
 		// two, and the seed would repaint the pack's geometry over most of the screen.
 		defer(this.coverage, UNWRITTEN);
 
-		for (int index : this.plan.ordered()) {
-			// A full clear ignores colortexNClear: a target that is kept from one frame to the
-			// next still has to start from something known the first time it is written.
-			if (!full && !this.plan.directives().clears(index)) {
-				continue;
-			}
+		if (!this.clearOwed) {
+			for (int index : this.plan.ordered()) {
+				// A full clear ignores colortexNClear: a target that is kept from one frame to the
+				// next still has to start from something known the first time it is written.
+				if (!full && !this.plan.directives().clears(index)) {
+					continue;
+				}
 
-			Vector4fc colour = this.fogCleared && index == FOG_TARGET
-					? fog
-					: this.clearColours.get(index);
-			defer(this.mainSide.get(index), colour);
-			defer(this.altSide.get(index), colour);
+				Vector4fc colour = this.fogCleared && index == FOG_TARGET
+						? fog
+						: this.clearColours.get(index);
+				defer(this.mainSide.get(index), colour);
+				defer(this.altSide.get(index), colour);
+			}
 		}
 
-		// Last, so a throw above leaves both flags standing. Written off at the top, an upload that
-		// threw halfway left the pack sampling whatever the driver had put in a texture nobody had
-		// written, for the rest of the session and without a line to say so.
-		//
-		// The written part is done by the time this line runs and is written off here. The record
-		// has only just been made, so it is owed from here until the check at the top of the next
-		// round finds the books clear.
-		this.fullDeferOwed = full;
+		// Last, so a throw above leaves both flags standing. When clearOwed just explicitly cleared
+		// every target above, no full deferred clear is still owed.
+		this.fullDeferOwed = !this.clearOwed && full;
 		this.clearOwed = false;
 	}
 
@@ -1268,7 +1265,7 @@ final class ColorTargets {
 	 */
 	GpuTextureView packView(PackImages.Image image) {
 		if (image.live()) {
-			return GameImages.held(PackImages.location(image.texture().path()));
+			return GameImages.held(image.liveLocation());
 		}
 
 		TargetSurface surface = this.packSurfaces.get(image);

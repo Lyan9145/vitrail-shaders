@@ -120,7 +120,7 @@ final class FeatureLayer {
 
 	private static final String LABEL = "Vitrail feature layer";
 
-	private static final Vector4fc TRANSPARENT = new Vector4f(0.0F, 0.0F, 0.0F, 0.0F);
+	static final Vector4fc TRANSPARENT = new Vector4f(0.0F, 0.0F, 0.0F, 0.0F);
 
 	/**
 	 * The game's own colour format, and it has to be: the features are drawn by the game's
@@ -260,7 +260,9 @@ final class FeatureLayer {
 			}
 		}
 
-		device.createCommandEncoder().clearColorTexture(this.layer.getColorTexture(), TRANSPARENT);
+		if (!GameRender.defersFeatureClear()) {
+			device.createCommandEncoder().clearColorTexture(this.layer.getColorTexture(), TRANSPARENT);
+		}
 
 		return this.layer.getColorTextureView();
 	}

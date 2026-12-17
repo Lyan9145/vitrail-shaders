@@ -78,6 +78,18 @@ public interface TerrainVertex {
 		return vertices;
 	}
 
+	/** Stamps both block id and packed section origin in a single pass over the quad's vertices. */
+	static ChunkVertexEncoder.Vertex[] stamp(ChunkVertexEncoder.Vertex[] vertices, int id,
+			int origin) {
+		for (ChunkVertexEncoder.Vertex vertex : vertices) {
+			TerrainVertex tv = (TerrainVertex) vertex;
+			tv.vitrailBlockOrigin(origin);
+			tv.vitrailBlockId(id);
+		}
+
+		return vertices;
+	}
+
 	/**
 	 * The three coordinates and the light in one word, taking the block's position in the world and
 	 * reducing it to the section it is meshed in.

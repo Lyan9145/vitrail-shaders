@@ -23,12 +23,15 @@ import org.joml.Vector3fc;
  */
 public final class Val {
 
+	private static final Matrix4fc IDENTITY_MAT4 = new Matrix4f();
+	private static final Matrix3fc IDENTITY_MAT3 = new Matrix3f();
+
 	/** Enough for a mat4, which is the widest thing a member can be. */
 	private final float[] floats = new float[16];
 
 	private final int[] ints = new int[4];
-	private final Matrix4f mat4 = new Matrix4f();
-	private final Matrix3f mat3 = new Matrix3f();
+	private Matrix4fc mat4 = IDENTITY_MAT4;
+	private Matrix3fc mat3 = IDENTITY_MAT3;
 
 	private int rank;
 	private boolean integral;
@@ -92,7 +95,7 @@ public final class Val {
 	}
 
 	public Val set(Matrix3fc m) {
-		this.mat3.set(m);
+		this.mat3 = m;
 		this.rank = 9;
 		this.integral = false;
 		this.flattened = false;
@@ -101,7 +104,7 @@ public final class Val {
 	}
 
 	public Val set(Matrix4fc m) {
-		this.mat4.set(m);
+		this.mat4 = m;
 		this.rank = 16;
 		this.integral = false;
 		this.flattened = false;

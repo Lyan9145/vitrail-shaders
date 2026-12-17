@@ -68,12 +68,18 @@ public final class TimeValues {
 	private static final class WallClock {
 
 		private int lastFrame = -1;
+		private long lastEpochSecond = Long.MIN_VALUE;
 		private LocalDateTime sampled = LocalDateTime.now();
 
 		private LocalDateTime at(WorldState world) {
-			if (world.frameCounter() != this.lastFrame) {
-				this.lastFrame = world.frameCounter();
-				this.sampled = LocalDateTime.now();
+			int frame = world.frameCounter();
+			if (frame != this.lastFrame) {
+				this.lastFrame = frame;
+				long epochSecond = System.currentTimeMillis() / 1000L;
+				if (epochSecond != this.lastEpochSecond) {
+					this.lastEpochSecond = epochSecond;
+					this.sampled = LocalDateTime.now();
+				}
 			}
 
 			return this.sampled;

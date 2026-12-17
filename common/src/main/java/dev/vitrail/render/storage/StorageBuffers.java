@@ -48,9 +48,10 @@ public final class StorageBuffers implements AutoCloseable {
 	private final BufferObject.Reading declared;
 	private final List<Allocated> allocated = new ArrayList<>();
 
-	/** Each allocation under the index the pack declared it at, rebuilt with {@link #allocated}. */
-	private Map<Integer, Bound> bindings = Map.of();
+	/** Each allocation keyed directly by its GLSL name, rebuilt with {@link #allocated}. */
+	private volatile Map<String, Bound> byName = Map.of();
 	private GpuBuffer dummy;
+	private GpuBufferSlice dummySlice;
 	private int lastWidth;
 	private int lastHeight;
 
@@ -76,21 +77,18 @@ public final class StorageBuffers implements AutoCloseable {
 	}
 
 	private Bound lookup(String name) {
-		if (this.bindings.isEmpty()) {
-			return null;
-		}
-
-		int index = CustomStorage.indexOf(name);
-		return index < 0 ? null : this.bindings.get(index);
+		Map<String, Bound> map = this.byName;
+		return map.isEmpty() ? null : map.get(name);
 	}
 
 	private void rebind() {
-		Map<Integer, Bound> bound = new HashMap<>();
+		Map<String, Bound> named = new HashMap<>();
 		for (Allocated buffer : this.allocated) {
-			bound.putIfAbsent(buffer.declared.index(), new Bound(buffer.buffer, buffer.bytes));
+			buffer.declared.name().ifPresent(glslName ->
+					named.putIfAbsent(glslName, new Bound(buffer.buffer, buffer.bytes)));
 		}
 
-		this.bindings = Map.copyOf(bound);
+		this.byName = Map.copyOf(named);
 	}
 
 	/**
@@ -185,6 +183,7 @@ public final class StorageBuffers implements AutoCloseable {
 		if (this.dummy == null) {
 			this.dummy = device.createBuffer(() -> "vitrail ssbo placeholder",
 					GpuBuffer.USAGE_UNIFORM, 16);
+			this.dummySlice = this.dummy.slice(0, 16);
 		}
 	}
 
@@ -208,7 +207,7 @@ public final class StorageBuffers implements AutoCloseable {
 	}
 
 	private GpuBufferSlice placeholder() {
-		return this.dummy == null ? null : this.dummy.slice(0, 16);
+		return this.dummySlice;
 	}
 
 	/**
@@ -290,10 +289,11 @@ public final class StorageBuffers implements AutoCloseable {
 		}
 
 		this.allocated.clear();
-		this.bindings = Map.of();
+		this.byName = Map.of();
 		if (this.dummy != null) {
 			this.dummy.close();
 			this.dummy = null;
+			this.dummySlice = null;
 		}
 
 		this.lastWidth = 0;

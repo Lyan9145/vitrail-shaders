@@ -48,8 +48,6 @@ public final class DlssFrameGeneration {
 			Streamline.structure(ARENA, 120, Streamline.DLSSG_OPTIONS, 5);
 	private static final MemorySegment STATE =
 			Streamline.structure(ARENA, 88, Streamline.DLSSG_STATE, 4);
-	private static final MemorySegment REFLEX =
-			Streamline.structure(ARENA, 48, Streamline.REFLEX_OPTIONS, 1);
 
 	/**
 	 * Reflex's state, version 2: its 64 per frame reports from offset 40, 152 bytes apart, and their
@@ -78,7 +76,6 @@ public final class DlssFrameGeneration {
 	private static boolean on;
 	private static int generated;
 	private static boolean suspended;
-	private static boolean reflexSet;
 	private static boolean failed;
 	private static int untagged;
 	private static int maxGenerated = -1;
@@ -132,6 +129,11 @@ public final class DlssFrameGeneration {
 	 */
 	public static boolean running() {
 		return wanted() && !suspended && !closing;
+	}
+
+	/** Whether shutdown has begun, after which Reflex and generation stand down. */
+	static boolean isClosing() {
+		return closing;
 	}
 
 	/** Whether the options say on, which is what generated frames being presented needs. */
@@ -236,14 +238,8 @@ public final class DlssFrameGeneration {
 
 	private static void send(boolean want, int count) {
 		try {
-			if (want && !reflexSet) {
-				reflexSet = true;
-				DlssSettings.Reflex mode = DlssSettings.reflex();
-				REFLEX.set(JAVA_INT, 32, mode.mode());
-				int reflex = Streamline.reflexSetOptions(REFLEX);
-				Vitrail.logger().info("Reflex set to {} for frame generation, sl::Result {}",
-						mode == DlssSettings.Reflex.BOOST ? "low latency with boost" : "low latency",
-						reflex);
+			if (want) {
+				Streamline.ensureReflexOptions();
 			}
 
 			OPTIONS.set(JAVA_INT, 32, want ? MODE_ON : MODE_OFF);

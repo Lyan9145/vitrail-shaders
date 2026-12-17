@@ -172,6 +172,10 @@ public final class TemporalAccumulation {
 				vec3 high = here.rgb;
 				for (int x = -1; x <= 1; x++) {
 					for (int y = -1; y <= 1; y++) {
+						if (x == 0 && y == 0) {
+							continue;
+						}
+
 						vec3 neighbour =
 								texture(InSampler, uv + vec2(x, y) * of_InverseSize).rgb;
 						low = min(low, neighbour);

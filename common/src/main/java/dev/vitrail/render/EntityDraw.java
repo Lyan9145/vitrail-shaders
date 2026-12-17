@@ -2095,7 +2095,6 @@ public final class EntityDraw extends FamilyDraw {
 						: texture.textureView(),
 				texture == null ? null : texture.sampler());
 
-		GraphicsApi.setPipeline(this.open, this.bound);
 		scissor(GameRender.scissorStateOf(prepared));
 		program.bind(this.open);
 
@@ -2144,7 +2143,6 @@ public final class EntityDraw extends FamilyDraw {
 		}
 
 		program.texture(glint.textureView(), glint.sampler());
-		GraphicsApi.setPipeline(this.open, this.bound);
 		scissor(GameRender.scissorStateOf(prepared));
 		program.bind(this.open);
 		if (program.readsGameTransforms()) {
@@ -2249,6 +2247,7 @@ public final class EntityDraw extends FamilyDraw {
 				: GeometryHold.open(encoder, descriptor);
 		this.drawing = program;
 		this.bound = pipeline;
+		GraphicsApi.setPipeline(this.open, this.bound);
 
 		return true;
 	}

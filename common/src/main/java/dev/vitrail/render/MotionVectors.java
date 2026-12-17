@@ -134,10 +134,10 @@ final class MotionVectors {
 	private static final String UNIFORM_BLOCK = "OfMotionVectors";
 
 	/**
-	 * Three matrices, three pairs and a float, which std140 lays out at 64, 64, 64, 8, 8, 8 and 4,
+	 * Two matrices, three pairs and a float, which std140 lays out at 64, 64, 8, 8, 8 and 4,
 	 * rounded up to the block's sixteen.
 	 */
-	private static final int BLOCK_BYTES = 224;
+	private static final int BLOCK_BYTES = 160;
 
 	/** Two triangles, the quad every full screen pass of this engine draws. */
 	private static final int VERTICES = 6;
@@ -169,7 +169,6 @@ final class MotionVectors {
 			uniform sampler2D HandlessSampler;
 
 			layout(std140) uniform OfMotionVectors {
-				mat4 of_FromScreen;
 				mat4 of_ToPreviousClip;
 				mat4 of_HandToPrevious;
 				vec2 of_Size;
@@ -196,8 +195,7 @@ final class MotionVectors {
 				if (of_HandMask > 0.5 && sampled != texture(HandlessSampler, uv).r) {
 					before = of_HandToPrevious * clip;
 				} else {
-					vec4 here = of_FromScreen * clip;
-					before = of_ToPreviousClip * (here / here.w);
+					before = of_ToPreviousClip * clip;
 				}
 
 				// Behind the previous camera, so there is no previous pixel to point at. Nought says
@@ -313,12 +311,14 @@ final class MotionVectors {
 
 		// Post-multiplied, so the offset reaches a point BEFORE the previous frame's rotation turns
 		// it: both are distances in player space, and one applied on the far side of the rotation
-		// would be a different place in the world. The same order the shadow pair is corrected in.
+		// would be a different place in the world. Composed with fromScreen on the CPU so the
+		// fragment shader performs one mat4*vec4 per pixel instead of two plus a divide.
 		Vector3dc now = world.cameraPosition();
 		Vector3dc before = world.previousCameraPosition();
 		this.toPreviousClip.set(view.previousRendered()).mul(view.gbufferPreviousModelView())
 				.translate((float) (now.x() - before.x()), (float) (now.y() - before.y()),
-						(float) (now.z() - before.z()));
+						(float) (now.z() - before.z()))
+				.mul(this.fromScreen);
 
 		// The hand's own pair. Its first frame has no history, and the identity there writes nought,
 		// which is what the hand held to the screen mostly is anyway.
@@ -339,7 +339,6 @@ final class MotionVectors {
 		this.block.rotate();
 		try (GpuBufferSlice.MappedView mapped = this.block.currentBuffer().map(false, true)) {
 			Std140Builder.intoBuffer(mapped.data())
-					.putMat4f(this.fromScreen)
 					.putMat4f(this.toPreviousClip)
 					.putMat4f(this.handToPrevious)
 					.putVec2(width, height)

@@ -44,6 +44,8 @@ public final class DlssUpscaling {
 			Streamline.structure(ARENA, 64, Streamline.DLSS_OPTIMAL, 1);
 	private static final MemorySegment RESOURCES = ARENA.allocate(RESOURCE_BYTES * MAX_TAGS, 8);
 	private static final MemorySegment TAGS = ARENA.allocate(TAG_BYTES * MAX_TAGS, 8);
+	private static final MemorySegment[] RESOURCE_SLOTS = new MemorySegment[MAX_TAGS];
+	private static final MemorySegment[] TAG_SLOTS = new MemorySegment[MAX_TAGS];
 	private static final MemorySegment INPUTS = ARENA.allocate(ADDRESS);
 
 	private static final int MODE_MAX_PERFORMANCE = 1;
@@ -53,8 +55,13 @@ public final class DlssUpscaling {
 	private static final int MODE_DLAA = 6;
 
 	private static final float[] MATRIX = new float[16];
-	private static final Matrix4f CONVERSION = new Matrix4f();
-	private static final Matrix4f CONVERSION_INVERSE = new Matrix4f();
+	private static final Matrix4f CONVERSION_NORMAL = new Matrix4f().m22(-1.0F).m32(1.0F);
+	private static final Matrix4f CONVERSION_NORMAL_INVERSE =
+			new Matrix4f(CONVERSION_NORMAL).invert();
+	private static final Matrix4f CONVERSION_FLIPPED =
+			new Matrix4f(CONVERSION_NORMAL).mulLocal(new Matrix4f().m11(-1.0F));
+	private static final Matrix4f CONVERSION_FLIPPED_INVERSE =
+			new Matrix4f(CONVERSION_FLIPPED).invert();
 	private static final Matrix4f WORK = new Matrix4f();
 
 	private static int sentWidth;
@@ -66,9 +73,11 @@ public final class DlssUpscaling {
 		for (int slot = 0; slot < MAX_TAGS; slot++) {
 			MemorySegment resource = RESOURCES.asSlice(slot * RESOURCE_BYTES, RESOURCE_BYTES);
 			Streamline.header(resource, Streamline.RESOURCE, 1);
+			RESOURCE_SLOTS[slot] = resource;
 			MemorySegment tag = TAGS.asSlice(slot * TAG_BYTES, TAG_BYTES);
 			Streamline.header(tag, Streamline.RESOURCE_TAG, 1);
 			tag.set(ADDRESS, 32, resource);
+			TAG_SLOTS[slot] = tag;
 		}
 	}
 
@@ -175,20 +184,16 @@ public final class DlssUpscaling {
 			int renderWidth, int renderHeight, boolean reset) throws Throwable {
 		// Into the volume the tagged depth is in, and for frame generation into the rows of the
 		// swapchain: z' = w - z, then y' = -y.
-		CONVERSION.identity().m22(-1.0F).m32(1.0F);
-		if (flipped) {
-			CONVERSION.mulLocal(new Matrix4f().m11(-1.0F));
-		}
-
-		CONVERSION.invert(CONVERSION_INVERSE);
+		Matrix4f conversion = flipped ? CONVERSION_FLIPPED : CONVERSION_NORMAL;
+		Matrix4f conversionInverse = flipped ? CONVERSION_FLIPPED_INVERSE : CONVERSION_NORMAL_INVERSE;
 
 		MemorySegment c = CONSTANTS;
-		WORK.set(CONVERSION).mul(projection);
+		WORK.set(conversion).mul(projection);
 		put(c, 32, WORK);
 		WORK.invert();
 		put(c, 96, WORK);
 		put(c, 160, WORK.identity());
-		WORK.set(CONVERSION).mul(toPrevious).mul(CONVERSION_INVERSE);
+		WORK.set(conversion).mul(toPrevious).mul(conversionInverse);
 		put(c, 224, WORK);
 		WORK.invert();
 		put(c, 288, WORK);
@@ -245,7 +250,7 @@ public final class DlssUpscaling {
 	/** Describes one image into a tag slot: which buffer it is, for how long it holds, and its Vulkan handles. */
 	public static void describe(int slot, int type, int lifecycle, long image, long view, int format,
 			int width, int height, int usage) {
-		MemorySegment resource = RESOURCES.asSlice(slot * RESOURCE_BYTES, RESOURCE_BYTES);
+		MemorySegment resource = RESOURCE_SLOTS[slot];
 		resource.set(JAVA_INT, 32, 0);
 		resource.set(JAVA_LONG, 40, image);
 		resource.set(JAVA_LONG, 48, 0L);
@@ -262,7 +267,7 @@ public final class DlssUpscaling {
 		resource.set(JAVA_SHORT, 104, (short) 0);
 		resource.set(JAVA_SHORT, 106, (short) 0);
 
-		MemorySegment tag = TAGS.asSlice(slot * TAG_BYTES, TAG_BYTES);
+		MemorySegment tag = TAG_SLOTS[slot];
 		tag.set(JAVA_INT, 40, type);
 		tag.set(JAVA_INT, 44, lifecycle);
 		tag.set(JAVA_INT, 48, 0);
@@ -273,7 +278,7 @@ public final class DlssUpscaling {
 
 	/** Describes one D3D12 texture into a tag slot for DXGI present interop. */
 	public static void describeD3D12(int slot, int type, int lifecycle, long d3dResource, int state) {
-		MemorySegment resource = RESOURCES.asSlice(slot * RESOURCE_BYTES, RESOURCE_BYTES);
+		MemorySegment resource = RESOURCE_SLOTS[slot];
 		resource.set(JAVA_INT, 32, 0);
 		resource.set(JAVA_LONG, 40, d3dResource);
 		resource.set(JAVA_LONG, 48, 0L);
@@ -290,7 +295,7 @@ public final class DlssUpscaling {
 		resource.set(JAVA_SHORT, 104, (short) 0);
 		resource.set(JAVA_SHORT, 106, (short) 0);
 
-		MemorySegment tag = TAGS.asSlice(slot * TAG_BYTES, TAG_BYTES);
+		MemorySegment tag = TAG_SLOTS[slot];
 		tag.set(JAVA_INT, 40, type);
 		tag.set(JAVA_INT, 44, lifecycle);
 		tag.set(JAVA_INT, 48, 0);

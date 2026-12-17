@@ -87,6 +87,9 @@ import org.joml.Vector3f;
  */
 public final class ShadowTerrain {
 
+	private static final boolean PROBE_NO_SHADOW_TRANSLUCENT =
+			Boolean.getBoolean("vitrail.probeNoShadowTranslucent");
+
 	/** The frame's own model view, taken where the frame graph was handed it. */
 	private static final Matrix4f MODEL_VIEW = new Matrix4f();
 
@@ -383,11 +386,10 @@ public final class ShadowTerrain {
 
 		// Between the translucent group and everything else, and nowhere else: this is the one moment
 		// shadowtex0 and shadowtex1 hold different things, and what separates them is exactly the
-		// draw that comes next. The renderer closes its own render pass before returning, and the
-		// walk above closes its last one, so a copy here is outside one.
-		TerrainDraw.copyShadowDepth();
-
-		if (casters.translucent() && !Boolean.getBoolean("vitrail.probeNoShadowTranslucent")) {
+		// draw that comes next. When translucent shadow casters are disabled, shadowtex0 and
+		// shadowtex1 remain identical and ShadowTargets.depthWithoutTranslucents() aliases depth().
+		if (casters.translucent() && !PROBE_NO_SHADOW_TRANSLUCENT) {
+			TerrainDraw.copyShadowDepth();
 			// And its water half here, after the copy and inside the word that governs the world's
 			// own translucent group, for the two reasons the opaque half is where it is: DH's hook
 			// is the head of this very call, and Iris makes it inside its own shadowTranslucent test

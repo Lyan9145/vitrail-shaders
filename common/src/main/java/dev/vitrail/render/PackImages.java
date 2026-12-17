@@ -89,12 +89,18 @@ final class PackImages {
 	 */
 	@SuppressWarnings("ArrayRecordComponent")
 	record Image(PackTexture texture, int width, int height, byte[] pixels, GpuFormat format,
-			String shape, boolean live) {
+			String shape, boolean live, Identifier liveLocation) {
 
 		/** A copy this engine decoded and will upload, which is every image but the live ones. */
 		Image(PackTexture texture, int width, int height, byte[] pixels, GpuFormat format,
 				String shape) {
-			this(texture, width, height, pixels, format, shape, false);
+			this(texture, width, height, pixels, format, shape, false, null);
+		}
+
+		Image(PackTexture texture, int width, int height, byte[] pixels, GpuFormat format,
+				String shape, boolean live) {
+			this(texture, width, height, pixels, format, shape, live,
+					live ? location(texture.path()) : null);
 		}
 
 		long bytes() {

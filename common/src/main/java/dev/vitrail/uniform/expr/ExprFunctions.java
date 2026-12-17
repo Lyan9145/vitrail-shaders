@@ -221,9 +221,10 @@ public final class ExprFunctions {
 				ExprFunctions.<FF2FFunction>add("pow", (a, b) -> (float) Math.pow(a, b));
 				ExprFunctions.<F2FFunction>add("exp", (a) -> (float) Math.exp(a));
 				ExprFunctions.<F2FFunction>add("log", (a) -> (float) Math.log(a));
+				final double invLn2 = 1.0 / Math.log(2.0);
 				// java does not have built ins: https://bugs.java.com/bugdatabase/view_bug.do?bug_id=4851627
 				ExprFunctions.<F2FFunction>add("exp2", (a) -> (float) Math.pow(2, a));
-				ExprFunctions.<F2FFunction>add("log2", (a) -> (float) (Math.log(a) / Math.log(2)));
+				ExprFunctions.<F2FFunction>add("log2", (a) -> (float) (Math.log(a) * invLn2));
 
 				ExprFunctions.<F2FFunction>add("sqrt", (a) -> (float) Math.sqrt(a));
 				// ExprFunctions.<F2FFunction>addVectorizable("inversesqrt", (a) -> (float) Math.(a));
@@ -438,16 +439,66 @@ public final class ExprFunctions {
 					ExprFunctions.<FF2FFunction>add("fmod", (a, b) -> (a % b + b) % b);
 				}
 				{
-					Random random = new Random();
-					// randomInt(), randomInt(int bound), randomInt(int inclusiveMin, int exclusiveMax)
-					ExprFunctions.<V2IFunction>addVectorizable("randomInt", random::nextInt);
-					ExprFunctions.<I2IFunction>addVectorizable("randomInt", random::nextInt);
-					ExprFunctions.<II2IFunction>addVectorizable("randomInt", (a, b) -> random.nextInt(b - a) + a);
+					// Marked impure (isPure() == false) so partialEval never folds random() into a
+					// load-time constant, and backed by ThreadLocalRandom to avoid atomic contention.
+					ExprFunctions.addVectorizable("randomInt", new V2IFunction() {
+						@Override
+						public int eval() {
+							return java.util.concurrent.ThreadLocalRandom.current().nextInt();
+						}
+
+						@Override
+						public boolean isPure() {
+							return false;
+						}
+					});
+					ExprFunctions.addVectorizable("randomInt", new I2IFunction() {
+						@Override
+						public int eval(int bound) {
+							return java.util.concurrent.ThreadLocalRandom.current().nextInt(bound);
+						}
+
+						@Override
+						public boolean isPure() {
+							return false;
+						}
+					});
+					ExprFunctions.addVectorizable("randomInt", new II2IFunction() {
+						@Override
+						public int eval(int a, int b) {
+							return java.util.concurrent.ThreadLocalRandom.current().nextInt(b - a) + a;
+						}
+
+						@Override
+						public boolean isPure() {
+							return false;
+						}
+					});
 
 					// random, random(float min, float max)
-					ExprFunctions.<V2FFunction>add("random", random::nextFloat);
-					ExprFunctions.<FF2FFunction>add("random", (min, max) ->
-						min + random.nextFloat() * (max - min));
+					ExprFunctions.add("random", new V2FFunction() {
+						@Override
+						public float eval() {
+							return java.util.concurrent.ThreadLocalRandom.current().nextFloat();
+						}
+
+						@Override
+						public boolean isPure() {
+							return false;
+						}
+					});
+					ExprFunctions.add("random", new FF2FFunction() {
+						@Override
+						public float eval(float min, float max) {
+							return min + java.util.concurrent.ThreadLocalRandom.current().nextFloat()
+									* (max - min);
+						}
+
+						@Override
+						public boolean isPure() {
+							return false;
+						}
+					});
 				}
 				{
 					// IF

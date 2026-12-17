@@ -93,11 +93,24 @@ public final class D3D12DlssInterop {
 	private static final int VK_QUEUE_FAMILY_IGNORED = -1;
 	private static final int VK_QUEUE_FAMILY_EXTERNAL = -2;
 
+	private static final long VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT = 128L;
+	private static final long VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT = 1024L;
+	private static final long VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT = 2048L;
 	private static final long VK_PIPELINE_STAGE_2_TRANSFER_BIT = 4096L;
-	private static final long VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT = 65536L;
+	private static final long VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT = 128L;
+	private static final long VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT = 256L;
 	private static final long VK_ACCESS_2_TRANSFER_READ_BIT = 2048L;
 	private static final long VK_ACCESS_2_TRANSFER_WRITE_BIT = 4096L;
-	private static final long VK_ACCESS_2_MEMORY_READ_WRITE = 98304L;
+	private static final long VK_ACCESS_2_SHADER_WRITE_BIT = 64L;
+	private static final long VK_ACCESS_2_SHADER_SAMPLED_READ_BIT = 1L << 32;
+
+	private static final long[] SCRATCH_SRC = new long[4];
+	private static final long[] SCRATCH_DST = new long[4];
+	private static final int[] SCRATCH_W = new int[4];
+	private static final int[] SCRATCH_H = new int[4];
+	private static final long[] SCRATCH_RES = new long[5];
+	private static final int[] SCRATCH_BEFORE = new int[5];
+	private static final int[] SCRATCH_AFTER = new int[5];
 
 	private static final int BARRIER_BYTES = 32;
 	private static final int MAX_BARRIERS = 8;
@@ -248,45 +261,50 @@ public final class D3D12DlssInterop {
 			return -1;
 		}
 
-		srColor = ensure(srColor, renderWidth, renderHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
+		if (needsResize(srColor, renderWidth, renderHeight, DXGI_FORMAT_R8G8B8A8_UNORM, false)
+				|| needsResize(srDepth, renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT, false)
+				|| needsResize(srVectors, renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT, false)
+				|| needsResize(srOutput, outputWidth, outputHeight, DXGI_FORMAT_R8G8B8A8_UNORM, true)
+				|| (mask != null && needsResize(srMask, renderWidth, renderHeight,
+						DXGI_FORMAT_R8_UNORM, false))) {
+			waitIdle();
+		}
+
+		srColor = ensureDrained(srColor, renderWidth, renderHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
 				VK_FORMAT_R8G8B8A8_UNORM, false);
-		srDepth = ensure(srDepth, renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT,
+		srDepth = ensureDrained(srDepth, renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT,
 				VK_FORMAT_R32_SFLOAT, false);
-		srVectors = ensure(srVectors, renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT,
+		srVectors = ensureDrained(srVectors, renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT,
 				VK_FORMAT_R16G16_SFLOAT, false);
-		srOutput = ensure(srOutput, outputWidth, outputHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
+		srOutput = ensureDrained(srOutput, outputWidth, outputHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
 				VK_FORMAT_R8G8B8A8_UNORM, true);
 		if (mask != null) {
-			srMask = ensure(srMask, renderWidth, renderHeight, DXGI_FORMAT_R8_UNORM,
+			srMask = ensureDrained(srMask, renderWidth, renderHeight, DXGI_FORMAT_R8_UNORM,
 					VK_FORMAT_R8_UNORM, false);
 		}
 
 		VulkanCommandEncoder vkEncoder = backend(encoder);
 		int count = mask != null ? 4 : 3;
-		long[] srcImages = new long[count];
-		long[] dstImages = new long[count];
-		int[] widths = new int[count];
-		int[] heights = new int[count];
-		srcImages[0] = vkImage(color);
-		dstImages[0] = srColor.vkImage;
-		widths[0] = renderWidth;
-		heights[0] = renderHeight;
-		srcImages[1] = vkImage(depth);
-		dstImages[1] = srDepth.vkImage;
-		widths[1] = renderWidth;
-		heights[1] = renderHeight;
-		srcImages[2] = vkImage(vectors);
-		dstImages[2] = srVectors.vkImage;
-		widths[2] = renderWidth;
-		heights[2] = renderHeight;
+		SCRATCH_SRC[0] = vkImage(color);
+		SCRATCH_DST[0] = srColor.vkImage;
+		SCRATCH_W[0] = renderWidth;
+		SCRATCH_H[0] = renderHeight;
+		SCRATCH_SRC[1] = vkImage(depth);
+		SCRATCH_DST[1] = srDepth.vkImage;
+		SCRATCH_W[1] = renderWidth;
+		SCRATCH_H[1] = renderHeight;
+		SCRATCH_SRC[2] = vkImage(vectors);
+		SCRATCH_DST[2] = srVectors.vkImage;
+		SCRATCH_W[2] = renderWidth;
+		SCRATCH_H[2] = renderHeight;
 		if (mask != null) {
-			srcImages[3] = vkImage(mask);
-			dstImages[3] = srMask.vkImage;
-			widths[3] = renderWidth;
-			heights[3] = renderHeight;
+			SCRATCH_SRC[3] = vkImage(mask);
+			SCRATCH_DST[3] = srMask.vkImage;
+			SCRATCH_W[3] = renderWidth;
+			SCRATCH_H[3] = renderHeight;
 		}
 
-		copyVulkanToShared(vkEncoder, srcImages, dstImages, widths, heights, count);
+		copyVulkanToShared(vkEncoder, SCRATCH_SRC, SCRATCH_DST, SCRATCH_W, SCRATCH_H, count);
 		long toD3d = ++fenceValue;
 		vkEncoder.signalSemaphore(vkSemaphore, toD3d, VK_PIPELINE_STAGE_2_TRANSFER_BIT);
 		flushSubmission(vkEncoder);
@@ -300,21 +318,25 @@ public final class D3D12DlssInterop {
 		DXUtils.crashIfFailure(allocators[slot].reset());
 		DXUtils.crashIfFailure(commandList.reset(allocators[slot]));
 
-		long[] preResources = mask != null
-				? new long[] {srColor.d3dPtr(), srDepth.d3dPtr(), srVectors.d3dPtr(),
-						srMask.d3dPtr(), srOutput.d3dPtr()}
-				: new long[] {srColor.d3dPtr(), srDepth.d3dPtr(), srVectors.d3dPtr(),
-						srOutput.d3dPtr()};
-		int[] preBefore = new int[preResources.length];
-		int[] preAfter = new int[preResources.length];
-		for (int i = 0; i < preResources.length - 1; i++) {
-			preBefore[i] = D3D12_RESOURCE_STATE_COMMON;
-			preAfter[i] = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+		int resCount = mask != null ? 5 : 4;
+		SCRATCH_RES[0] = srColor.d3dPtr();
+		SCRATCH_RES[1] = srDepth.d3dPtr();
+		SCRATCH_RES[2] = srVectors.d3dPtr();
+		if (mask != null) {
+			SCRATCH_RES[3] = srMask.d3dPtr();
+			SCRATCH_RES[4] = srOutput.d3dPtr();
+		} else {
+			SCRATCH_RES[3] = srOutput.d3dPtr();
 		}
 
-		preBefore[preResources.length - 1] = D3D12_RESOURCE_STATE_COMMON;
-		preAfter[preResources.length - 1] = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-		transition(preResources, preBefore, preAfter);
+		for (int i = 0; i < resCount - 1; i++) {
+			SCRATCH_BEFORE[i] = D3D12_RESOURCE_STATE_COMMON;
+			SCRATCH_AFTER[i] = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+		}
+
+		SCRATCH_BEFORE[resCount - 1] = D3D12_RESOURCE_STATE_COMMON;
+		SCRATCH_AFTER[resCount - 1] = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		transition(SCRATCH_RES, SCRATCH_BEFORE, SCRATCH_AFTER, resCount);
 
 		DlssUpscaling.describeD3D12(0, BUFFER_SCALING_INPUT, VALID_UNTIL_EVALUATE,
 				srColor.d3dPtr(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -336,7 +358,7 @@ public final class D3D12DlssInterop {
 			result = DlssUpscaling.evaluate(token, cmdListPtr);
 		}
 
-		transition(preResources, preAfter, preBefore);
+		transition(SCRATCH_RES, SCRATCH_AFTER, SCRATCH_BEFORE, resCount);
 		DXUtils.crashIfFailure(commandList.end());
 		commandQueue.executeCommandList(commandList);
 		long toVk = ++fenceValue;
@@ -362,19 +384,34 @@ public final class D3D12DlssInterop {
 			return -1;
 		}
 
-		fgDepth = ensure(fgDepth, renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT,
+		if (needsResize(fgDepth, renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT, false)
+				|| needsResize(fgVectors, renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT, false)
+				|| needsResize(fgHudless, outputWidth, outputHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
+						false)) {
+			waitIdle();
+		}
+
+		fgDepth = ensureDrained(fgDepth, renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT,
 				VK_FORMAT_R32_SFLOAT, false);
-		fgVectors = ensure(fgVectors, renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT,
+		fgVectors = ensureDrained(fgVectors, renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT,
 				VK_FORMAT_R16G16_SFLOAT, false);
-		fgHudless = ensure(fgHudless, outputWidth, outputHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
+		fgHudless = ensureDrained(fgHudless, outputWidth, outputHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
 				VK_FORMAT_R8G8B8A8_UNORM, false);
 
 		VulkanCommandEncoder vkEncoder = backend(encoder);
-		copyVulkanToShared(vkEncoder,
-				new long[] {vkImage(flippedDepth), vkImage(flippedVectors), vkImage(hudless)},
-				new long[] {fgDepth.vkImage, fgVectors.vkImage, fgHudless.vkImage},
-				new int[] {renderWidth, renderWidth, outputWidth},
-				new int[] {renderHeight, renderHeight, outputHeight}, 3);
+		SCRATCH_SRC[0] = vkImage(flippedDepth);
+		SCRATCH_SRC[1] = vkImage(flippedVectors);
+		SCRATCH_SRC[2] = vkImage(hudless);
+		SCRATCH_DST[0] = fgDepth.vkImage;
+		SCRATCH_DST[1] = fgVectors.vkImage;
+		SCRATCH_DST[2] = fgHudless.vkImage;
+		SCRATCH_W[0] = renderWidth;
+		SCRATCH_W[1] = renderWidth;
+		SCRATCH_W[2] = outputWidth;
+		SCRATCH_H[0] = renderHeight;
+		SCRATCH_H[1] = renderHeight;
+		SCRATCH_H[2] = outputHeight;
+		copyVulkanToShared(vkEncoder, SCRATCH_SRC, SCRATCH_DST, SCRATCH_W, SCRATCH_H, 3);
 
 		DlssUpscaling.describeD3D12(0, BUFFER_DEPTH, VALID_UNTIL_PRESENT,
 				fgDepth.d3dPtr(), D3D12_RESOURCE_STATE_COMMON);
@@ -393,14 +430,19 @@ public final class D3D12DlssInterop {
 			return -1;
 		}
 
-		fgUiAlpha = ensure(fgUiAlpha, width, height, DXGI_FORMAT_R8_UNORM,
+		if (needsResize(fgUiAlpha, width, height, DXGI_FORMAT_R8_UNORM, false)) {
+			waitIdle();
+		}
+
+		fgUiAlpha = ensureDrained(fgUiAlpha, width, height, DXGI_FORMAT_R8_UNORM,
 				VK_FORMAT_R8_UNORM, false);
 
 		VulkanCommandEncoder vkEncoder = backend(encoder);
-		copyVulkanToShared(vkEncoder,
-				new long[] {vkImage(interfaceAlpha)},
-				new long[] {fgUiAlpha.vkImage},
-				new int[] {width}, new int[] {height}, 1);
+		SCRATCH_SRC[0] = vkImage(interfaceAlpha);
+		SCRATCH_DST[0] = fgUiAlpha.vkImage;
+		SCRATCH_W[0] = width;
+		SCRATCH_H[0] = height;
+		copyVulkanToShared(vkEncoder, SCRATCH_SRC, SCRATCH_DST, SCRATCH_W, SCRATCH_H, 1);
 
 		DlssUpscaling.describeD3D12(0, BUFFER_UI_ALPHA, VALID_UNTIL_PRESENT,
 				fgUiAlpha.d3dPtr(), D3D12_RESOURCE_STATE_COMMON);
@@ -414,8 +456,12 @@ public final class D3D12DlssInterop {
 		int graphicsFamily = vulkanDevice.graphicsQueue().queueFamilyIndex();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkMemoryBarrier2.Buffer preMem = VkMemoryBarrier2.calloc(1, stack).sType$Default();
-			preMem.srcStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-			preMem.srcAccessMask(VK_ACCESS_2_MEMORY_READ_WRITE);
+			preMem.srcStageMask(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+					| VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+					| VK_PIPELINE_STAGE_2_TRANSFER_BIT);
+			preMem.srcAccessMask(VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+					| VK_ACCESS_2_SHADER_WRITE_BIT
+					| VK_ACCESS_2_TRANSFER_WRITE_BIT);
 			preMem.dstStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT);
 			preMem.dstAccessMask(VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
 
@@ -447,18 +493,22 @@ public final class D3D12DlssInterop {
 				VK12.vkCmdCopyImage(cmd, srcImages[i], 1, dstImages[i], 7, region);
 			}
 
+			// Execution-only WAR barrier so subsequent frames' writes to srcImages cannot overlap
+			// this copy when tagFrameGeneration/tagInterface do not flush; no cache flush needed.
 			VkMemoryBarrier2.Buffer postMem = VkMemoryBarrier2.calloc(1, stack).sType$Default();
 			postMem.srcStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT);
-			postMem.srcAccessMask(VK_ACCESS_2_TRANSFER_WRITE_BIT);
-			postMem.dstStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-			postMem.dstAccessMask(VK_ACCESS_2_MEMORY_READ_WRITE);
+			postMem.srcAccessMask(0L);
+			postMem.dstStageMask(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+					| VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+			postMem.dstAccessMask(0L);
 
+			// The shared destination images are released to D3D12 (VK_QUEUE_FAMILY_EXTERNAL).
 			VkImageMemoryBarrier2.Buffer postImages = VkImageMemoryBarrier2.calloc(count, stack);
 			for (int i = 0; i < count; i++) {
 				VkImageMemoryBarrier2 b = postImages.get(i).sType$Default();
 				b.srcStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT);
 				b.srcAccessMask(VK_ACCESS_2_TRANSFER_WRITE_BIT);
-				b.dstStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+				b.dstStageMask(0L);
 				b.dstAccessMask(0L);
 				b.oldLayout(7);
 				b.newLayout(1);
@@ -509,13 +559,18 @@ public final class D3D12DlssInterop {
 			VkMemoryBarrier2.Buffer postMem = VkMemoryBarrier2.calloc(1, stack).sType$Default();
 			postMem.srcStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT);
 			postMem.srcAccessMask(VK_ACCESS_2_TRANSFER_WRITE_BIT);
-			postMem.dstStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-			postMem.dstAccessMask(VK_ACCESS_2_MEMORY_READ_WRITE);
+			postMem.dstStageMask(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+					| VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+					| VK_PIPELINE_STAGE_2_TRANSFER_BIT);
+			postMem.dstAccessMask(VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+					| VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+					| VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+					| VK_ACCESS_2_TRANSFER_READ_BIT);
 
 			VkImageMemoryBarrier2.Buffer release = VkImageMemoryBarrier2.calloc(1, stack).sType$Default();
 			release.srcStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT);
 			release.srcAccessMask(VK_ACCESS_2_TRANSFER_READ_BIT);
-			release.dstStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+			release.dstStageMask(0L);
 			release.dstAccessMask(0L);
 			release.oldLayout(6);
 			release.newLayout(1);
@@ -543,9 +598,10 @@ public final class D3D12DlssInterop {
 		range.layerCount(1);
 	}
 
-	private static void transition(long[] resources, int[] before, int[] after) throws Throwable {
+	private static void transition(long[] resources, int[] before, int[] after, int count)
+			throws Throwable {
 		MemorySegment barriers = BARRIER_SCRATCH;
-		for (int i = 0; i < resources.length; i++) {
+		for (int i = 0; i < count; i++) {
 			long base = (long) i * BARRIER_BYTES;
 			barriers.set(ValueLayout.JAVA_INT, base, 0);
 			barriers.set(ValueLayout.JAVA_INT, base + 4, 0);
@@ -556,7 +612,7 @@ public final class D3D12DlssInterop {
 			barriers.set(ValueLayout.JAVA_INT, base + 28, 0);
 		}
 
-		resourceBarrier.invokeExact(commandList.address(), resources.length, barriers);
+		resourceBarrier.invokeExact(commandList.address(), count, barriers);
 	}
 
 	private static void flushSubmission(VulkanCommandEncoder vkEncoder) {
@@ -575,15 +631,20 @@ public final class D3D12DlssInterop {
 		return ((VulkanGpuTexture) view.texture()).vkImage();
 	}
 
-	private static SharedTexture ensure(SharedTexture existing, int width, int height, int dxgiFormat,
-			int vkFormat, boolean allowUav) {
+	private static boolean needsResize(SharedTexture existing, int width, int height,
+			int dxgiFormat, boolean allowUav) {
+		return existing != null && (existing.width != width || existing.height != height
+				|| existing.dxgiFormat != dxgiFormat || existing.allowUav != allowUav);
+	}
+
+	private static SharedTexture ensureDrained(SharedTexture existing, int width, int height,
+			int dxgiFormat, int vkFormat, boolean allowUav) {
 		if (existing != null && existing.width == width && existing.height == height
 				&& existing.dxgiFormat == dxgiFormat && existing.allowUav == allowUav) {
 			return existing;
 		}
 
 		if (existing != null) {
-			waitIdle();
 			existing.close(vulkanDevice);
 		}
 

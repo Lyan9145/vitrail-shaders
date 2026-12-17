@@ -1033,9 +1033,13 @@ final class GeometryProgram {
 		// view of one of those textures, and this is the call that settles those answers again
 		// after a release.
 		resolve();
-		Sampled unwritable = Arrays.stream(this.bound)
-				.filter(one -> one.binding.kind() == SamplerPlan.Kind.COLOUR_IMAGE && one.view == null)
-				.findFirst().orElse(null);
+		Sampled unwritable = null;
+		for (Sampled one : this.bound) {
+			if (one.binding.kind() == SamplerPlan.Kind.COLOUR_IMAGE && one.view == null) {
+				unwritable = one;
+				break;
+			}
+		}
 		if (unwritable != null) {
 			if (!this.saidUnwritable) {
 				this.saidUnwritable = true;
@@ -1049,7 +1053,12 @@ final class GeometryProgram {
 		}
 
 		announce();
-		writeBlock();
+		boolean noPassOverrides = modelView == null && bob == null && passColour == null
+				&& projection == null;
+		if (!noPassOverrides || !this.blockWrittenInvariant) {
+			writeBlock();
+			this.blockWrittenInvariant = noPassOverrides;
+		}
 
 		return this.pipeline;
 	}
@@ -1369,15 +1378,17 @@ final class GeometryProgram {
 							: "");
 		}
 
-		pass.setUniform(UNIFORM_BLOCK, blockSlice());
-		StorageBuffers.bind(pass, this.storage);
-
 		// The rest are already standing in this pass, put there by this program's own last bind into
 		// it, and writing them again would allocate a pair and put back what the map already holds.
 		// {@link #settledIn} says what can undo that and why nothing else can.
 		boolean settle = settledIn != pass || settled != this;
 		settledIn = pass;
 		settled = this;
+
+		if (settle) {
+			pass.setUniform(UNIFORM_BLOCK, blockSlice());
+			StorageBuffers.bind(pass, this.storage);
+		}
 
 		for (Sampled one : this.following) {
 			GraphicsApi.bindTexture(pass, one.name, imageView(one), imageSampler(one));
@@ -1828,8 +1839,12 @@ final class GeometryProgram {
 		return this.shadowArea;
 	}
 
+	/** Whether the current ring buffer slot already holds this frame's invariant (no-override) block. */
+	private boolean blockWrittenInvariant;
+
 	/** Rotates the ring buffer. Called once the frame's terrain draw has been recorded. */
 	void rotate() {
+		this.blockWrittenInvariant = false;
 		if (this.block != null) {
 			this.block.rotate();
 		}
@@ -1856,6 +1871,7 @@ final class GeometryProgram {
 	}
 
 	void release() {
+		this.blockWrittenInvariant = false;
 		if (this.block != null) {
 			this.block.close();
 			this.block = null;
@@ -2322,14 +2338,18 @@ final class GeometryProgram {
 
 	/** Whether this name answers a target this pass writes, whatever it is answered with. */
 	private boolean collides(SamplerPlan.Binding binding) {
-		return binding.kind() == SamplerPlan.Kind.COLORTEX && this.readWhileWritten.containsKey(
-				new ChainPlan.Attachment(binding.index(), binding.side()));
+		return !this.readWhileWritten.isEmpty()
+				&& binding.kind() == SamplerPlan.Kind.COLORTEX
+				&& this.readWhileWritten.containsKey(
+						new ChainPlan.Attachment(binding.index(), binding.side()));
 	}
 
 	/** Whether this name is answered with the copy rather than with the target itself. */
 	private boolean copied(SamplerPlan.Binding binding) {
-		return binding.kind() == SamplerPlan.Kind.COLORTEX && this.readWhileWritten.getOrDefault(
-				new ChainPlan.Attachment(binding.index(), binding.side()), false);
+		return !this.readWhileWritten.isEmpty()
+				&& binding.kind() == SamplerPlan.Kind.COLORTEX
+				&& this.readWhileWritten.getOrDefault(
+						new ChainPlan.Attachment(binding.index(), binding.side()), false);
 	}
 
 	/**

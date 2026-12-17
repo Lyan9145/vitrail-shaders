@@ -10,6 +10,8 @@ import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
 import java.nio.IntBuffer;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,10 +68,11 @@ public final class WideSamplerSets {
 	};
 
 	/**
-	 * The handles of the layouts created without the flag. By handle because that is all a draw has
-	 * in hand, and the game's layout record is built only after the driver returned it.
+	 * Copy-on-write primitive set of handles created without the push flag: lock-free and
+	 * boxing-free on every draw call.
 	 */
-	private static final Set<Long> ALLOCATED = ConcurrentHashMap.newKeySet();
+	private static volatile LongOpenHashSet allocated = new LongOpenHashSet(0);
+	private static final Object ALLOCATED_LOCK = new Object();
 
 	/** The layout names already said, so that a pack built again does not say them again. */
 	private static final Set<String> SAID = ConcurrentHashMap.newKeySet();
@@ -148,18 +151,30 @@ public final class WideSamplerSets {
 	 * MoltenVK is an address, and one freed with a pipeline can come back for the next layout
 	 * created, which must not inherit the road of the one that held it before.
 	 */
-	public static void created(long handle, boolean allocated) {
-		if (allocated) {
-			ALLOCATED.add(handle);
+	public static void created(long handle, boolean isAllocated) {
+		if (isAllocated) {
+			synchronized (ALLOCATED_LOCK) {
+				if (!allocated.contains(handle)) {
+					LongOpenHashSet next = allocated.clone();
+					next.add(handle);
+					allocated = next;
+				}
+			}
 			any = true;
-		} else if (any) {
-			ALLOCATED.remove(handle);
+		} else if (any && allocated.contains(handle)) {
+			synchronized (ALLOCATED_LOCK) {
+				if (allocated.contains(handle)) {
+					LongOpenHashSet next = allocated.clone();
+					next.remove(handle);
+					allocated = next;
+				}
+			}
 		}
 	}
 
 	/** Whether that layout was created without the push flag, and a draw must bind a set for it. */
 	public static boolean allocated(long setLayout) {
-		return any && ALLOCATED.contains(setLayout);
+		return any && allocated.contains(setLayout);
 	}
 
 	/**

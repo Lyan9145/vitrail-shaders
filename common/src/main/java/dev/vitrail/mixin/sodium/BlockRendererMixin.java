@@ -118,8 +118,6 @@ public abstract class BlockRendererMixin extends AbstractBlockRenderContext {
 							state == null ? 0 : state.getLightEmission());
 		}
 
-		TerrainVertex.stampOrigin(vertices, this.vitrail$stampedOrigin);
-
-		return TerrainVertex.stamp(vertices, this.vitrail$stampedId);
+		return TerrainVertex.stamp(vertices, this.vitrail$stampedId, this.vitrail$stampedOrigin);
 	}
 }

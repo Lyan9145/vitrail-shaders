@@ -1752,7 +1752,8 @@ public final class PackChain {
 		PackChain chain = active;
 		GpuDevice device = RenderSystem.tryGetDevice();
 		Minecraft minecraft = Minecraft.getInstance();
-		if (disabled || chain == null || device == null || minecraft == null || !chainWanted) {
+		if (disabled || chain == null || device == null || minecraft == null || !chainWanted
+				|| !chain.drawable()) {
 			return;
 		}
 
@@ -1938,7 +1939,8 @@ public final class PackChain {
 		PackChain chain = active;
 		GpuDevice device = RenderSystem.tryGetDevice();
 		Minecraft minecraft = Minecraft.getInstance();
-		if (disabled || chain == null || device == null || minecraft == null || !chainWanted) {
+		if (disabled || chain == null || device == null || minecraft == null || !chainWanted
+				|| !chain.drawable()) {
 			return;
 		}
 
@@ -2143,7 +2145,7 @@ public final class PackChain {
 		chain.redirected = false;
 
 		GpuDevice device = RenderSystem.tryGetDevice();
-		if (disabled || device == null || chain.features == null) {
+		if (disabled || device == null || chain.features == null || !GameRender.featuresTouched()) {
 			return;
 		}
 

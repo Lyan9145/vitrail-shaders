@@ -48,7 +48,9 @@ public class CallExpression implements Expression {
 			}
 		 */
 
-		if (this.function.isPure() && isConstant()) {
+		boolean foldConstant = this.function.isPure()
+				&& this.function.getReturnType() instanceof dev.vitrail.uniform.expr.kroppeb.stareval.function.Type.Primitive;
+		if (foldConstant && isConstant()) {
 			this.evaluateTo(context, functionReturn);
 			return function.getReturnType().createConstant(functionReturn);
 		}
@@ -69,7 +71,7 @@ public class CallExpression implements Expression {
 			partialEvaluatedParams[i] = simplified;
 		}
 
-		if (this.function.isPure() && allFullySimplified) {
+		if (foldConstant && allFullySimplified) {
 			this.function.evaluateTo(partialEvaluatedParams, context, functionReturn);
 			return this.function.getReturnType().createConstant(functionReturn);
 		}

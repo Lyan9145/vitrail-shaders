@@ -5,6 +5,7 @@ import dev.vitrail.glsl.MovingBlockVertex;
 import dev.vitrail.mixin.access.ByteBufferBuilderAccessor;
 import dev.vitrail.render.EntityFrame;
 import dev.vitrail.render.EntityIdentifiers;
+import dev.vitrail.render.EntityMesh;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -123,65 +124,90 @@ public abstract class BufferBuilderMixin {
 	@Unique
 	private int vitrail$corners;
 
+	/** Scratch for reading up to 4 corners (20 floats) + face normal (3 floats), zero alloc per builder. */
+	@Unique
+	private static final ThreadLocal<float[]> VITRAIL$SCRATCH =
+			ThreadLocal.withInitial(() -> new float[23]);
+
+	/** Cached element offsets for the two extended formats Vitrail builds. */
+	@Unique
+	private static volatile int @Nullable [] vitrail$entityOffsets;
+	@Unique
+	private static volatile int @Nullable [] vitrail$movingOffsets;
+
 	/** Where the corners of the polygon in hand begin, from the arena's own base. */
 	@Unique
-	private long @Nullable [] vitrail$corner;
+	private long vitrail$c0;
+	@Unique
+	private long vitrail$c1;
+	@Unique
+	private long vitrail$c2;
+	@Unique
+	private long vitrail$c3;
 
 	/** How many of those are written and whole. */
 	@Unique
 	private int vitrail$written;
 
-	/** Those corners read back, five floats each: the position, then the texture coordinate. */
-	@Unique
-	private float @Nullable [] vitrail$read;
-
-	/** The normal a quad's tangent is measured against, which is worked out rather than read. */
-	@Unique
-	private float @Nullable [] vitrail$face;
-
 	@Inject(method = "<init>", at = @At("RETURN"), require = 1)
+	@SuppressWarnings("ReferenceEquality")
 	private void vitrail$findElements(ByteBufferBuilder buffer, PrimitiveTopology topology,
 			VertexFormat format, CallbackInfo callback) {
 		this.vitrail$midTexCoord = -1;
-		// Asked on its own and ahead of the others, because asking is a WALK. A format keeps its
-		// elements in an array map sixteen slots wide (VertexFormat's own elements field, a fastutil
-		// Object2ObjectArrayMap), so a name is compared against every element the format has until it
-		// matches or runs out, and a name that is not there is that walk paid in full. This is a name
-		// no format but this engine's two carry, and the game builds one of these per render type
-		// change, so the walks below are walks an ordinary builder no longer takes.
-		int midTexCoord = vitrail$offsetOf(EntityVertex.MID_TEX_COORD);
-		if (midTexCoord < 0) {
+		// Only Vitrail's two extended formats ever carry MID_TEX_COORD. Comparing by reference
+		// rejects every vanilla/GUI/particle/text builder in two pointer comparisons with zero
+		// element-map walks and zero heap allocations.
+		int[] offsets;
+		if (format == EntityMesh.format()) {
+			offsets = vitrail$entityOffsets;
+			if (offsets == null) {
+				offsets = vitrail$resolveOffsets(format);
+				vitrail$entityOffsets = offsets;
+			}
+		} else if (format == EntityMesh.movingBlockFormat()) {
+			offsets = vitrail$movingOffsets;
+			if (offsets == null) {
+				offsets = vitrail$resolveOffsets(format);
+				vitrail$movingOffsets = offsets;
+			}
+		} else {
 			return;
 		}
 
-		int tangent = vitrail$offsetOf(EntityVertex.TANGENT);
-		int position = vitrail$offsetOf("Position");
-		int texCoord = vitrail$offsetOf("UV0");
-		int normal = vitrail$offsetOf("Normal");
-		// Five or none, and never some of them: what this builder is is one question, and a format
-		// carrying the first without the rest is not a state this engine can build. Answering it the
-		// way a builder of any other format is answered is what keeps a constructor the game runs
-		// thousands of times a frame from being a place anything can be thrown out of.
-		if (tangent < 0 || position < 0 || texCoord < 0 || normal < 0) {
+		if (offsets[0] < 0) {
 			return;
 		}
 
-		// The one element each of the two formats has and the other has not.
-		this.vitrail$identifiers = vitrail$offsetOf(EntityVertex.IDENTIFIERS);
-		this.vitrail$midBlock = vitrail$offsetOf(MovingBlockVertex.MID_BLOCK);
-		this.vitrail$midTexCoord = midTexCoord;
-		this.vitrail$tangent = tangent;
-		this.vitrail$position = position;
-		this.vitrail$texCoord = texCoord;
-		this.vitrail$normal = normal;
+		this.vitrail$midTexCoord = offsets[0];
+		this.vitrail$tangent = offsets[1];
+		this.vitrail$position = offsets[2];
+		this.vitrail$texCoord = offsets[3];
+		this.vitrail$normal = offsets[4];
+		this.vitrail$identifiers = offsets[5];
+		this.vitrail$midBlock = offsets[6];
 		this.vitrail$corners = switch (topology) {
 			case QUADS -> 4;
 			case TRIANGLES -> 3;
 			default -> 0;
 		};
-		this.vitrail$corner = new long[4];
-		this.vitrail$read = new float[20];
-		this.vitrail$face = new float[3];
+	}
+
+	@Unique
+	private static int[] vitrail$resolveOffsets(VertexFormat format) {
+		int midTexCoord = vitrail$offsetOf(format, EntityVertex.MID_TEX_COORD);
+		int tangent = vitrail$offsetOf(format, EntityVertex.TANGENT);
+		int position = vitrail$offsetOf(format, "Position");
+		int texCoord = vitrail$offsetOf(format, "UV0");
+		int normal = vitrail$offsetOf(format, "Normal");
+		if (midTexCoord < 0 || tangent < 0 || position < 0 || texCoord < 0 || normal < 0) {
+			return new int[] {-1, -1, -1, -1, -1, -1, -1};
+		}
+
+		return new int[] {
+				midTexCoord, tangent, position, texCoord, normal,
+				vitrail$offsetOf(format, EntityVertex.IDENTIFIERS),
+				vitrail$offsetOf(format, MovingBlockVertex.MID_BLOCK)
+		};
 	}
 
 	/**
@@ -222,10 +248,14 @@ public abstract class BufferBuilderMixin {
 		MemoryUtil.memPutFloat(pointer + this.vitrail$midTexCoord + 4L, 0.0F);
 		MemoryUtil.memPutInt(pointer + this.vitrail$tangent, EntityFrame.FLAT);
 
-		long[] corner = this.vitrail$corner;
-		if (corner != null && this.vitrail$corners > 0) {
-			corner[this.vitrail$written++] =
-					pointer - ((ByteBufferBuilderAccessor) this.buffer).vitrail$pointer();
+		if (this.vitrail$corners > 0) {
+			long offset = pointer - ((ByteBufferBuilderAccessor) this.buffer).vitrail$pointer();
+			switch (this.vitrail$written++) {
+				case 0 -> this.vitrail$c0 = offset;
+				case 1 -> this.vitrail$c1 = offset;
+				case 2 -> this.vitrail$c2 = offset;
+				default -> this.vitrail$c3 = offset;
+			}
 		}
 	}
 
@@ -250,62 +280,82 @@ public abstract class BufferBuilderMixin {
 	 */
 	@Unique
 	private void vitrail$fill() {
-		long[] corner = this.vitrail$corner;
-		float[] read = this.vitrail$read;
-		float[] face = this.vitrail$face;
 		int corners = this.vitrail$corners;
-		if (corner == null || read == null || face == null || corners == 0
-				|| this.vitrail$written < corners) {
+		if (corners == 0 || this.vitrail$written < corners) {
 			return;
 		}
 
 		this.vitrail$written = 0;
 		long base = ((ByteBufferBuilderAccessor) this.buffer).vitrail$pointer();
-		float midU = 0.0F;
-		float midV = 0.0F;
-		for (int at = 0; at < corners; at++) {
-			long vertex = base + corner[at];
-			int into = at * 5;
-			read[into] = MemoryUtil.memGetFloat(vertex + this.vitrail$position);
-			read[into + 1] = MemoryUtil.memGetFloat(vertex + this.vitrail$position + 4L);
-			read[into + 2] = MemoryUtil.memGetFloat(vertex + this.vitrail$position + 8L);
-			read[into + 3] = MemoryUtil.memGetFloat(vertex + this.vitrail$texCoord);
-			read[into + 4] = MemoryUtil.memGetFloat(vertex + this.vitrail$texCoord + 4L);
-			midU += read[into + 3];
-			midV += read[into + 4];
+		float[] read = VITRAIL$SCRATCH.get();
+		long v0 = base + this.vitrail$c0;
+		long v1 = base + this.vitrail$c1;
+		long v2 = base + this.vitrail$c2;
+		long v3 = corners == 4 ? base + this.vitrail$c3 : 0L;
+
+		int posOff = this.vitrail$position;
+		int uvOff = this.vitrail$texCoord;
+		read[0] = MemoryUtil.memGetFloat(v0 + posOff);
+		read[1] = MemoryUtil.memGetFloat(v0 + posOff + 4L);
+		read[2] = MemoryUtil.memGetFloat(v0 + posOff + 8L);
+		read[3] = MemoryUtil.memGetFloat(v0 + uvOff);
+		read[4] = MemoryUtil.memGetFloat(v0 + uvOff + 4L);
+
+		read[5] = MemoryUtil.memGetFloat(v1 + posOff);
+		read[6] = MemoryUtil.memGetFloat(v1 + posOff + 4L);
+		read[7] = MemoryUtil.memGetFloat(v1 + posOff + 8L);
+		read[8] = MemoryUtil.memGetFloat(v1 + uvOff);
+		read[9] = MemoryUtil.memGetFloat(v1 + uvOff + 4L);
+
+		read[10] = MemoryUtil.memGetFloat(v2 + posOff);
+		read[11] = MemoryUtil.memGetFloat(v2 + posOff + 4L);
+		read[12] = MemoryUtil.memGetFloat(v2 + posOff + 8L);
+		read[13] = MemoryUtil.memGetFloat(v2 + uvOff);
+		read[14] = MemoryUtil.memGetFloat(v2 + uvOff + 4L);
+
+		float midU = read[3] + read[8] + read[13];
+		float midV = read[4] + read[9] + read[14];
+		if (corners == 4) {
+			read[15] = MemoryUtil.memGetFloat(v3 + posOff);
+			read[16] = MemoryUtil.memGetFloat(v3 + posOff + 4L);
+			read[17] = MemoryUtil.memGetFloat(v3 + posOff + 8L);
+			read[18] = MemoryUtil.memGetFloat(v3 + uvOff);
+			read[19] = MemoryUtil.memGetFloat(v3 + uvOff + 4L);
+			midU = (midU + read[18]) * 0.25F;
+			midV = (midV + read[19]) * 0.25F;
+		} else {
+			midU /= 3.0F;
+			midV /= 3.0F;
 		}
 
-		midU /= corners;
-		midV /= corners;
-
-		if (this.vitrail$midBlock >= 0) {
-			for (int at = 0; at < corners; at++) {
-				MemoryUtil.memPutInt(base + corner[at] + this.vitrail$midBlock,
-						vitrail$midBlock(read[at * 5], read[at * 5 + 1], read[at * 5 + 2]));
+		int midBlockOff = this.vitrail$midBlock;
+		if (midBlockOff >= 0) {
+			MemoryUtil.memPutInt(v0 + midBlockOff, vitrail$midBlock(read[0], read[1], read[2]));
+			MemoryUtil.memPutInt(v1 + midBlockOff, vitrail$midBlock(read[5], read[6], read[7]));
+			MemoryUtil.memPutInt(v2 + midBlockOff, vitrail$midBlock(read[10], read[11], read[12]));
+			if (corners == 4) {
+				MemoryUtil.memPutInt(v3 + midBlockOff, vitrail$midBlock(read[15], read[16], read[17]));
 			}
 		}
 
-		// A quad is read flat and a triangle is not, which is Iris's own split
-		// (MixinBufferBuilder.fillExtendedData) and its own reason: it took the face normal off the
-		// triangle branch deliberately, its note at NormalHelper's call site saying that was "to
-		// enable smooth shaded triangles". So a quad gets one tangent for its four corners, measured
-		// against the normal its own corners give it; a triangle keeps the normal each corner was
-		// given and takes the tangent that normal's own plane gives it.
 		if (corners == 4) {
-			vitrail$fillQuad(base, corner, read, face, midU, midV);
-
+			vitrail$fillQuad(v0, v1, v2, v3, read, midU, midV);
 			return;
 		}
 
-		for (int at = 0; at < corners; at++) {
-			long vertex = base + corner[at];
-			int normal = MemoryUtil.memGetInt(vertex + this.vitrail$normal);
-			vitrail$write(vertex, midU, midV, EntityFrame.tangent(EntityFrame.unpack(normal, 0),
-					EntityFrame.unpack(normal, 1), EntityFrame.unpack(normal, 2), true,
-					read[0], read[1], read[2], read[3], read[4],
-					read[5], read[6], read[7], read[8], read[9],
-					read[10], read[11], read[12], read[13], read[14]));
-		}
+		vitrail$writeTriangleCorner(v0, read, midU, midV);
+		vitrail$writeTriangleCorner(v1, read, midU, midV);
+		vitrail$writeTriangleCorner(v2, read, midU, midV);
+	}
+
+	@Unique
+	private void vitrail$writeTriangleCorner(long vertex, float[] read, float midU, float midV) {
+		int normal = MemoryUtil.memGetInt(vertex + this.vitrail$normal);
+		vitrail$write(vertex, midU, midV, EntityFrame.tangent(EntityFrame.unpack(normal, 0),
+				EntityFrame.unpack(normal, 1), EntityFrame.unpack(normal, 2), true,
+				read[0], read[1], read[2], read[3], read[4],
+				read[5], read[6], read[7], read[8], read[9],
+				read[10], read[11], read[12], read[13], read[14]));
 	}
 
 	/**
@@ -353,28 +403,39 @@ public abstract class BufferBuilderMixin {
 	 * a NaN, and the game draws no such quad here.
 	 */
 	@Unique
-	private void vitrail$fillQuad(long base, long[] corner, float[] read, float[] face, float midU,
+	private void vitrail$fillQuad(long v0, long v1, long v2, long v3, float[] read, float midU,
 			float midV) {
-		if (!EntityFrame.faceNormal(face, read[0], read[1], read[2], read[5], read[6], read[7],
+		float fx;
+		float fy;
+		float fz;
+		if (!EntityFrame.faceNormal(read, 20, read[0], read[1], read[2], read[5], read[6], read[7],
 				read[10], read[11], read[12], read[15], read[16], read[17])) {
-			int given = MemoryUtil.memGetInt(base + corner[0] + this.vitrail$normal);
-			face[0] = EntityFrame.unpack(given, 0);
-			face[1] = EntityFrame.unpack(given, 1);
-			face[2] = EntityFrame.unpack(given, 2);
-		} else if (this.vitrail$midBlock >= 0) {
-			int normal = EntityFrame.pack(face[0], face[1], face[2], 0.0F);
-			for (int at = 0; at < 4; at++) {
-				MemoryUtil.memPutInt(base + corner[at] + this.vitrail$normal, normal);
+			int given = MemoryUtil.memGetInt(v0 + this.vitrail$normal);
+			fx = EntityFrame.unpack(given, 0);
+			fy = EntityFrame.unpack(given, 1);
+			fz = EntityFrame.unpack(given, 2);
+		} else {
+			fx = read[20];
+			fy = read[21];
+			fz = read[22];
+			if (this.vitrail$midBlock >= 0) {
+				int normal = EntityFrame.pack(fx, fy, fz, 0.0F);
+				int normalOff = this.vitrail$normal;
+				MemoryUtil.memPutInt(v0 + normalOff, normal);
+				MemoryUtil.memPutInt(v1 + normalOff, normal);
+				MemoryUtil.memPutInt(v2 + normalOff, normal);
+				MemoryUtil.memPutInt(v3 + normalOff, normal);
 			}
 		}
 
-		int tangent = EntityFrame.tangent(face[0], face[1], face[2], false,
+		int tangent = EntityFrame.tangent(fx, fy, fz, false,
 				read[0], read[1], read[2], read[3], read[4],
 				read[5], read[6], read[7], read[8], read[9],
 				read[10], read[11], read[12], read[13], read[14]);
-		for (int at = 0; at < 4; at++) {
-			vitrail$write(base + corner[at], midU, midV, tangent);
-		}
+		vitrail$write(v0, midU, midV, tangent);
+		vitrail$write(v1, midU, midV, tangent);
+		vitrail$write(v2, midU, midV, tangent);
+		vitrail$write(v3, midU, midV, tangent);
 	}
 
 	/** One corner's share of what the polygon worked out. */
@@ -403,10 +464,10 @@ public abstract class BufferBuilderMixin {
 				| (((int) ((0.5F - z) * 64.0F) & 0xFF) << 16) | (0xFF << 24);
 	}
 
-	/** Where one element starts inside a vertex of this builder, or minus one where it has none. */
+	/** Where one element starts inside a vertex of {@code format}, or minus one where it has none. */
 	@Unique
-	private int vitrail$offsetOf(String element) {
-		VertexFormatElement found = this.format.getElement(element);
+	private static int vitrail$offsetOf(VertexFormat format, String element) {
+		VertexFormatElement found = format.getElement(element);
 
 		return found == null ? -1 : found.offset();
 	}

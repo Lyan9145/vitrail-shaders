@@ -66,7 +66,7 @@ public final class TerrainMesh implements ChunkVertexType {
 	 * {@code TerrainDraw} is what asks for that to happen: the elements it publishes change, it has
 	 * the world rebuilt, and everything meshed at the old stride is thrown out on the way.
 	 */
-	private static TerrainMesh built;
+	private static volatile TerrainMesh built;
 
 	/**
 	 * Set when this format cannot be built at all, so the failure is reported once rather than at
@@ -158,6 +158,13 @@ public final class TerrainMesh implements ChunkVertexType {
 	 */
 	private final int[] offsets;
 
+	/** Cached offsets for the five optional extra words, avoiding array indexing in the quad loop. */
+	private final int blockIdOffset;
+	private final int midTexCoordOffset;
+	private final int midBlockOffset;
+	private final int tangentFrameOffset;
+	private final int tintAndAoOffset;
+
 	private final VertexFormat format;
 	private final int stride;
 
@@ -191,6 +198,11 @@ public final class TerrainMesh implements ChunkVertexType {
 		for (int at = 0; at < this.extras.size(); at++) {
 			this.offsets[this.extras.get(at).ordinal()] = at * Integer.BYTES;
 		}
+		this.blockIdOffset = this.offsets[Extra.BLOCK_ID.ordinal()];
+		this.midTexCoordOffset = this.offsets[Extra.MID_TEX_COORD.ordinal()];
+		this.midBlockOffset = this.offsets[Extra.MID_BLOCK.ordinal()];
+		this.tangentFrameOffset = this.offsets[Extra.TANGENT_FRAME.ordinal()];
+		this.tintAndAoOffset = this.offsets[Extra.TINT_AND_AO.ordinal()];
 
 		this.format = extend(this.inner.getVertexFormat(), this.extras);
 		this.stride = this.format.getVertexSize();
@@ -210,7 +222,7 @@ public final class TerrainMesh implements ChunkVertexType {
 	 * side reports it: the arena multiplies segment offsets by its stride, so the uploads land in
 	 * the wrong place and the world draws out of garbage.
 	 */
-	public static synchronized ChunkVertexType current() {
+	public static ChunkVertexType current() {
 		return built;
 	}
 
@@ -505,68 +517,47 @@ public final class TerrainMesh implements ChunkVertexType {
 			int sectionIndex) {
 		this.innerEncoder.write(pointer, materialBits, vertices, sectionIndex);
 
-		// One value for the whole quad, taken before anything moves: it is the middle of the sprite
-		// and not a property of a corner, so the four vertices carry the same number. Iris does the
-		// same and packs it the same way, which is what lets a pack divide it by the number it
-		// already divides its own texture coordinate by.
-		//
-		// Guarded like the frame below it, and for a plainer reason than the frame's: an element the
-		// mesh does not carry has nowhere to be written, so working it out would be arithmetic on
-		// every quad of the world for a word that is then thrown away.
-		int middle = offset(Extra.MID_TEX_COORD) == ABSENT ? 0 : midTexCoord(vertices);
+		int blockIdOff = this.blockIdOffset;
+		int midTexOff = this.midTexCoordOffset;
+		int midBlockOff = this.midBlockOffset;
+		int tangentOff = this.tangentFrameOffset;
+		int tintAoOff = this.tintAndAoOffset;
 
-		// A property of the QUAD and not of a corner, like the middle above: the four vertices carry
-		// the same word, and a pack that reads a normal per vertex on chunk geometry is reading what
-		// the face is, not what the corner is. The normal and the tangent share it, so a pack reading
-		// one of the two pays for both and a pack reading neither pays for neither.
-		int frame = offset(Extra.TANGENT_FRAME) == ABSENT ? 0 : TangentFrame.pack(frame(vertices));
+		int middle = midTexOff == ABSENT ? 0 : midTexCoord(vertices);
+		int frame = tangentOff == ABSENT ? 0 : TangentFrame.pack(frame(vertices));
 
-		// One of the two that are a property of the CORNER, so it is asked for inside the loop and
-		// only the question is hoisted out of it.
-		boolean blockMiddle = offset(Extra.MID_BLOCK) != ABSENT;
-
-		// Backwards over the vertices, because a vertex moves up by the difference of the two strides
-		// times its own index, and one that has not been moved yet is the source of the move before
-		// it: at twenty bytes of difference the second vertex lands on [40, 60) and the third is
-		// still to be read from [40, 60). Word by word from the top of each vertex costs nothing and
-		// is what keeps the move right at any pair of strides, which is what this now needs: the
-		// difference is four bytes for a pack that reads one of the five and twenty for one that
-		// reads them all, and at four the two ranges of one vertex DO overlap.
+		int innerStr = this.innerStride;
+		int fullStr = this.stride;
 		for (int at = vertices.length - 1; at >= 0; at--) {
-			long from = pointer + (long) at * this.innerStride;
-			long to = pointer + (long) at * this.stride;
-			// The first vertex does not move, both strides placing it at the pointer.
-			for (int word = at == 0 ? -1 : this.innerStride - Integer.BYTES; word >= 0;
+			long from = pointer + (long) at * innerStr;
+			long to = pointer + (long) at * fullStr;
+			for (int word = at == 0 ? -1 : innerStr - Integer.BYTES; word >= 0;
 					word -= Integer.BYTES) {
 				MemoryUtil.memPutInt(to + word, MemoryUtil.memGetInt(from + word));
 			}
 
-			long extra = to + this.innerStride;
-			write(extra, Extra.BLOCK_ID,
-					((TerrainVertex) vertices[at]).vitrailBlockId() & BlockStateIds.PACKED_MASK);
-			write(extra, Extra.MID_TEX_COORD, middle);
-			write(extra, Extra.MID_BLOCK, blockMiddle ? midBlock(vertices[at]) : 0);
-			write(extra, Extra.TANGENT_FRAME, frame);
-			// The two fields the encoder was handed, kept apart instead of multiplied together, out
-			// of Sodium's own published helper. Sodium's word beside it keeps the product, so this
-			// one is read by a pack that asked for it and by nothing else.
-			write(extra, Extra.TINT_AND_AO, ColorABGR.withAlpha(vertices[at].color, vertices[at].ao));
+			long extra = to + innerStr;
+			ChunkVertexEncoder.Vertex vertex = vertices[at];
+			if (blockIdOff != ABSENT) {
+				MemoryUtil.memPutInt(extra + blockIdOff,
+						((TerrainVertex) vertex).vitrailBlockId() & BlockStateIds.PACKED_MASK);
+			}
+			if (midTexOff != ABSENT) {
+				MemoryUtil.memPutInt(extra + midTexOff, middle);
+			}
+			if (midBlockOff != ABSENT) {
+				MemoryUtil.memPutInt(extra + midBlockOff, midBlock(vertex));
+			}
+			if (tangentOff != ABSENT) {
+				MemoryUtil.memPutInt(extra + tangentOff, frame);
+			}
+			if (tintAoOff != ABSENT) {
+				MemoryUtil.memPutInt(extra + tintAoOff,
+						ColorABGR.withAlpha(vertex.color, vertex.ao));
+			}
 		}
 
-		return pointer + (long) vertices.length * this.stride;
-	}
-
-	/**
-	 * One of our words onto one vertex, or nothing at all where this pack does not carry it.
-	 * <p>
-	 * The one place the encoder asks whether an element is there, so that the writes above read as
-	 * the five they are and the question is answered once for each.
-	 */
-	private void write(long extra, Extra element, int value) {
-		int at = offset(element);
-		if (at != ABSENT) {
-			MemoryUtil.memPutInt(extra + at, value);
-		}
+		return pointer + (long) vertices.length * fullStr;
 	}
 
 	/**
@@ -606,9 +597,10 @@ public final class TerrainMesh implements ChunkVertexType {
 
 		// Newell: every edge of the loop contributes, so a quad whose four corners are not in one
 		// plane still answers the plane they are closest to instead of the plane of its first three.
-		for (int at = 0; at < vertices.length; at++) {
+		int len = vertices.length;
+		for (int at = 0; at < len; at++) {
 			ChunkVertexEncoder.Vertex current = vertices[at];
-			ChunkVertexEncoder.Vertex next = vertices[(at + 1) % vertices.length];
+			ChunkVertexEncoder.Vertex next = vertices[at + 1 == len ? 0 : at + 1];
 			frame[0] += (current.y - next.y) * (current.z + next.z);
 			frame[1] += (current.z - next.z) * (current.x + next.x);
 			frame[2] += (current.x - next.x) * (current.y + next.y);
@@ -776,9 +768,10 @@ public final class TerrainMesh implements ChunkVertexType {
 			return;
 		}
 
-		frame[at] /= length;
-		frame[at + 1] /= length;
-		frame[at + 2] /= length;
+		float inv = 1.0F / length;
+		frame[at] *= inv;
+		frame[at + 1] *= inv;
+		frame[at + 2] *= inv;
 	}
 
 	/**
@@ -891,7 +884,9 @@ public final class TerrainMesh implements ChunkVertexType {
 	 * everywhere that argument is positive; the javadoc above says where the two part all the same.
 	 */
 	private static int offset(int block, float vertex) {
-		return (int) Math.floor((block + 0.5F - vertex) * 64.0F);
+		float value = (block + 0.5F - vertex) * 64.0F;
+		int truncated = (int) value;
+		return value < truncated ? truncated - 1 : truncated;
 	}
 
 	/**

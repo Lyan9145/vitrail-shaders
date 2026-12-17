@@ -428,6 +428,14 @@ public final class CustomUniforms implements FunctionContext, FrameClock {
 			if (broken.contains(node)) {
 				broken.addAll(requiredBy.get(node));
 			} else {
+				if (node instanceof Derived derived) {
+					try {
+						derived.expression = derived.expression.partialEval(this, scratch);
+					} catch (RuntimeException ignored) {
+						// Keep the original expression if a constant sub-expression throws at load
+						// time (for example division by zero inside an untaken conditional branch).
+					}
+				}
 				this.order.add(node);
 			}
 
@@ -622,7 +630,7 @@ public final class CustomUniforms implements FunctionContext, FrameClock {
 	/** A value the pack computes, evaluated in dependency order. */
 	private final class Derived extends Node {
 
-		private final Expression expression;
+		private Expression expression;
 		private final FunctionReturn held = new FunctionReturn();
 
 		private Derived(String name, Type type, Expression expression) {

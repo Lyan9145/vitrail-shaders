@@ -148,7 +148,7 @@ public abstract class DefaultFluidRendererMixin {
 							+ "sodium/client/render/chunk/terrain/material/Material;)V"),
 			index = 0, require = 1)
 	private ChunkVertexEncoder.Vertex[] vitrail$id(ChunkVertexEncoder.Vertex[] vertices) {
-		return TerrainVertex.stamp(TerrainVertex.stampOrigin(vertices, this.vitrail$origin), this.vitrail$id);
+		return TerrainVertex.stamp(vertices, this.vitrail$id, this.vitrail$origin);
 	}
 
 	/** The path every water surface really takes, the sorter's. */
@@ -162,6 +162,6 @@ public abstract class DefaultFluidRendererMixin {
 							+ "ModelQuadFacing;I)Z"),
 			index = 0, require = 1)
 	private ChunkVertexEncoder.Vertex[] vitrail$sortedId(ChunkVertexEncoder.Vertex[] vertices) {
-		return TerrainVertex.stamp(TerrainVertex.stampOrigin(vertices, this.vitrail$origin), this.vitrail$id);
+		return TerrainVertex.stamp(vertices, this.vitrail$id, this.vitrail$origin);
 	}
 }

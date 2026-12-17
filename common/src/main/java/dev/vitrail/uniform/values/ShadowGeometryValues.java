@@ -26,6 +26,7 @@ import org.joml.Matrix4f;
  */
 public final class ShadowGeometryValues {
 
+	private static final Settled MVP = new Settled();
 	private static final Matrix4f MODEL_VIEW_PROJECTION = new Matrix4f();
 	private static final Matrix3f NORMAL = new Matrix3f();
 
@@ -42,9 +43,14 @@ public final class ShadowGeometryValues {
 		builder.add("of_ProjectionMatrixInverse", UniformShape.MAT4,
 				(world, out) -> out.set(world.drawnShadowProjectionInverse()));
 
-		builder.add("of_ModelViewProjectionMatrix", UniformShape.MAT4, (world, out) ->
-				out.set(MODEL_VIEW_PROJECTION.set(world.drawnShadowProjection())
-						.mul(world.drawnShadowModelView())));
+		builder.add("of_ModelViewProjectionMatrix", UniformShape.MAT4, (world, out) -> {
+			if (!MVP.holds(world.drawnShadowProjection(), world.drawnShadowModelView())) {
+				MODEL_VIEW_PROJECTION.set(world.drawnShadowProjection())
+						.mul(world.drawnShadowModelView());
+			}
+
+			out.set(MODEL_VIEW_PROJECTION);
+		});
 
 		// The basis as it stands, where GeometryValues computes an inverse transpose off the pass
 		// matrix. Not a shortcut taken here: that one is computed because a pass model view can

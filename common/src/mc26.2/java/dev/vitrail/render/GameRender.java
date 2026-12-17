@@ -60,6 +60,16 @@ public final class GameRender {
 		RenderSystem.outputDepthTextureOverride = depth;
 	}
 
+	/** Whether the feature layer clears lazily on first real draw rather than via standalone clear. */
+	public static boolean defersFeatureClear() {
+		return false;
+	}
+
+	/** Whether any unserved translucent feature drew into the redirected layer this frame. */
+	public static boolean featuresTouched() {
+		return true;
+	}
+
 	/** Puts the game's draws back on the targets they name. Safe where nothing was redirected. */
 	public static void endFeatureRedirect() {
 		RenderSystem.outputColorTextureOverride = null;
